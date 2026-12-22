@@ -2,6 +2,12 @@
 
 Reproductor de video y visor de fotos liviano para Windows 10 y 11 de 64 bits. Los videos van a x0.25, x0.5, x0.75, x1, x1.25, x1.5, x2 o x4, y tanto pausar como cambiar de velocidad es inmediato.
 
+## Instalar
+
+Bajá `Vistazo.zip` de la [última versión](https://github.com/Frickyy/Vistazo/releases/latest) y descomprimilo en una carpeta propia, por ejemplo `C:\Vistazo`. Como el programa no está firmado, la primera vez Windows puede mostrar un aviso: **Más información** → **Ejecutar de todas formas**.
+
+## Usar
+
 Con las flechas de la barra pasás al video o la foto de al lado en la misma carpeta. Si tenés la carpeta abierta en el Explorador, sigue ese orden; si no, va por nombre.
 
 En las fotos y en los videos en pausa podés hacer zoom con la ruedita y mover la imagen arrastrándola. Al seguir reproduciendo, el video vuelve a verse entero.
@@ -28,7 +34,7 @@ Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC 
 
 ## Compilar
 
-El programa no viene compilado en el repositorio. Se arma con el compilador que ya trae Windows, con Vistazo cerrado:
+Usa el compilador que ya trae Windows. Con Vistazo cerrado:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\compilar.ps1
