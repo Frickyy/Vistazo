@@ -71,11 +71,12 @@ namespace Vistazo
     /// Lee y decodifica una pista. El video y el sonido usan lectores distintos, y asi cada uno avanza y salta
     /// en su hilo sin esperar al otro. Los tiempos van en unidades de 100 ns.
     /// </summary>
-    class Reader : IDisposable
+    class Reader : ISoundSource
     {
         public const int NoStream = unchecked((int)0xC00D36B3);
         const uint All = 0xFFFFFFFE, FirstVideo = 0xFFFFFFFC, FirstAudio = 0xFFFFFFFD, Source = 0xFFFFFFFF;
 
+        delegate int LockFn(IntPtr self, out IntPtr data, out uint max, out uint length);
         delegate int SelectFn(IntPtr self, uint stream, int on);
         delegate int GetTypeFn(IntPtr self, uint stream, out IntPtr type);
         delegate int SetTypeFn(IntPtr self, uint stream, IntPtr reserved, IntPtr type);
@@ -211,6 +212,28 @@ namespace Vistazo
                 if (sample != IntPtr.Zero || End) return sample;
                 if ((flags & 1) != 0) Com.Check(unchecked((int)0x80004005));
             }
+        }
+
+        readonly Slot<OutPtrFn> whole = new Slot<OutPtrFn>(41);
+        readonly Slot<LockFn> lockBuffer = new Slot<LockFn>(3);
+        readonly Slot<SelfFn> unlock = new Slot<SelfFn>(4);
+
+        public int ReadSound(ref float[] to, out long time)
+        {
+            IntPtr sample = Read(out time), buffer = IntPtr.Zero;
+            if (sample == IntPtr.Zero) return 0;
+            try
+            {
+                Com.Check(whole.On(sample)(sample, out buffer));
+                IntPtr raw; uint max, length;
+                Com.Check(lockBuffer.On(buffer)(buffer, out raw, out max, out length));
+                int n = (int)length / 4;
+                if (to.Length < n) to = new float[n];
+                Marshal.Copy(raw, to, 0, n);
+                unlock.On(buffer)(buffer);
+                return n;
+            }
+            finally { Com.Free(ref buffer); Marshal.Release(sample); }
         }
 
         /// <summary>Salta al fotograma clave anterior a ese tiempo.</summary>

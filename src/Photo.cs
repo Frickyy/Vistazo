@@ -27,7 +27,7 @@ namespace Vistazo
             catch (Exception)
             {
                 // Windows necesita extensiones para estos formatos. Si esta ffmpeg, los convierte el.
-                string ext = Path.GetExtension(path).ToLowerInvariant(), ffmpeg = FindFfmpeg();
+                string ext = Path.GetExtension(path).ToLowerInvariant(), ffmpeg = Ffmpeg.Find();
                 if (ffmpeg == null || !File.Exists(path) || Array.IndexOf(new[] { ".webp", ".avif", ".heic", ".heif", ".jxl" }, ext) < 0) throw;
                 Image image = LoadFfmpeg(ffmpeg, path, box);
                 if (image == null) throw;
@@ -50,19 +50,6 @@ namespace Vistazo
                 p.WaitForExit();
                 return png.Length == 0 ? null : Image.FromStream(png);
             }
-        }
-
-        /// <summary>Junto al reproductor o en el PATH. No se busca en la carpeta de la foto: podria haber un programa falso.</summary>
-        static string FindFfmpeg()
-        {
-            foreach (string dir in (Application.StartupPath + ";" + Environment.GetEnvironmentVariable("PATH")).Split(';'))
-                try
-                {
-                    string f = Path.Combine(dir.Trim(' ', '"'), "ffmpeg.exe");
-                    if (Path.IsPathRooted(f) && File.Exists(f)) return f;
-                }
-                catch (ArgumentException) { } // entrada del PATH mal escrita
-            return null;
         }
 
         static Image LoadWindows(string path, Size box, out Size full, out bool more)

@@ -17,7 +17,6 @@ namespace Vistazo
         delegate int ServiceFn(IntPtr self, ref Guid iid, out IntPtr o);
         delegate int GetBufferFn(IntPtr self, uint frames, out IntPtr data);
         delegate int ReleaseFn(IntPtr self, uint frames, uint flags);
-        delegate int LockFn(IntPtr self, out IntPtr data, out uint max, out uint length);
 
         [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid cls, IntPtr outer, uint context, ref Guid iid, out IntPtr o);
         [DllImport("avrt.dll", CharSet = CharSet.Unicode)] static extern IntPtr AvSetMmThreadCharacteristicsW(string task, ref uint index);
@@ -38,14 +37,14 @@ namespace Vistazo
         public void Wake() { wake.Set(); }
         public void Join() { wake.Set(); thread.Join(3000); }
 
-        Reader reader;
-        int channels, hz;
+        ISoundSource reader;
+        int channels, hz, opened;
 
         void Run()
         {
             uint task = 0;
             AvSetMmThreadCharacteristicsW("Audio", ref task); // prioridad de audio, para que no haya cortes
-            int opened = 0, jump = 0;
+            int jump = 0;
             while (true)
             {
                 var s = engine.Look();
@@ -58,7 +57,7 @@ namespace Vistazo
                         Silence();
                         CloseDevice();
                         if (reader != null) { reader.Dispose(); reader = null; }
-                        try { reader = new Reader(s.Path, false, IntPtr.Zero); Restart(); }
+                        try { reader = Open(s.Path); Restart(); }
                         catch (Exception) { reader = null; } // sin audio, o en un formato que Windows no conoce
                         engine.SoundOpened(opened, reader != null, reader == null ? 0 : reader.Duration);
                         if (reader != null) OpenDevice();
@@ -66,7 +65,7 @@ namespace Vistazo
                     }
                     if (reader == null) { wake.WaitOne(); continue; }
                     if (s.Jump != jump) { jump = s.Jump; Silence(); }
-                    if (!s.Run || s.Volume <= 0) { Silence(); Fill(s, 0.4 * Fast(s)); wake.WaitOne(); continue; }
+                    if (!s.Run || s.Volume <= 0) { Silence(); Fill(s, 0.4 * Fast(s)); wake.WaitOne(s.Run && s.Alone ? 200 : -1); continue; }
                     Fill(s, 0.1 * Fast(s)); // lo justo para sonar ya
                     if (client == IntPtr.Zero && !OpenDevice()) { wake.WaitOne(500); continue; } // sin altavoces: el video sigue igual
                     Feed(s);
@@ -85,14 +84,30 @@ namespace Vistazo
             if (reader != null) reader.Dispose();
         }
 
+        /// <summary>Los videos, siempre con Windows. Para un archivo de audio que no conozca se prueba con ffmpeg, si esta.</summary>
+        static ISoundSource Open(string path)
+        {
+            bool alone = Folder.IsAudio(path);
+            string ffmpeg = null;
+            if (alone && Folder.IsForeign(path))
+            {
+                ffmpeg = Ffmpeg.Find();
+                if (ffmpeg == null) throw new NotSupportedException();
+                return new FfmpegSound(ffmpeg, path);
+            }
+            try { return new Reader(path, false, IntPtr.Zero); }
+            catch (Exception)
+            {
+                if (!alone || (ffmpeg = Ffmpeg.Find()) == null) throw;
+                return new FfmpegSound(ffmpeg, path);
+            }
+        }
+
         // ---- Audio decodificado: un tramo seguido alrededor de la posicion ----
         float[] data;
         long first;      // numero de la primera muestra guardada, desde el principio del video; -1 si aun no hay
         long lowest;     // desde donde se sabe lo que suena: antes de la primera muestra puede haber silencio
         int count;
-        readonly Slot<OutPtrFn> whole = new Slot<OutPtrFn>(41);
-        readonly Slot<LockFn> lockBuffer = new Slot<LockFn>(3);
-        readonly Slot<SelfFn> unlock = new Slot<SelfFn>(4);
         float[] piece = new float[0];
 
         void Restart()
@@ -113,37 +128,39 @@ namespace Vistazo
         void Fill(Engine.State s, double ahead)
         {
             long pos = Samples(s.At(Engine.Now)), need = pos + (long)(hz * ahead);
+            long target = 0, back = 0;
             if (pos < lowest - hz / 20 || first >= 0 && pos > first + count + hz && !reader.End) // lejos de lo guardado: saltar
             {
-                lowest = Math.Max(0, pos - hz * 6 / 100);
+                lowest = target = Math.Max(0, pos - hz * 6 / 100);
                 reader.Seek(lowest * 10000000 / hz);
                 count = 0; first = -1;
             }
             while (!reader.End && (first < 0 || first + count < need))
             {
                 long time;
-                IntPtr sample = reader.Read(out time);
-                if (sample == IntPtr.Zero) break;
-                IntPtr buffer = IntPtr.Zero;
-                try
+                int n = reader.ReadSound(ref piece, out time) / channels;
+                if (n == 0) break;
+                long at = Samples(time);
+                if (first < 0)
                 {
-                    Com.Check(whole.On(sample)(sample, out buffer));
-                    IntPtr raw; uint max, length;
-                    Com.Check(lockBuffer.On(buffer)(buffer, out raw, out max, out length));
-                    int n = (int)length / 4;
-                    if (piece.Length < n) piece = new float[n];
-                    Marshal.Copy(raw, piece, 0, n);
-                    unlock.On(buffer)(buffer);
-                    long at = Samples(time);
-                    if (first < 0) { first = at; lowest = Math.Min(lowest, at); }
-                    long gap = at - (first + count);
-                    if (gap >= hz * 2) { first = at; count = 0; } // un hueco largo en la pista
-                    else if (gap > hz / 50) Add(null, (int)gap, pos);
-                    Add(piece, n / channels, pos);
+                    // Los FLAC caen algo despues de donde se pide: se vuelve a saltar, desde mas atras.
+                    if (at > target + hz / 50 && back < hz * 8 && target > 0)
+                    {
+                        back = back * 2 + hz;
+                        reader.Seek(Math.Max(0, target - back) * 10000000 / hz);
+                        if (target <= back) target = 0;
+                        continue;
+                    }
+                    first = at; lowest = Math.Min(lowest, at);
                 }
-                finally { Com.Free(ref buffer); Marshal.Release(sample); }
+                long gap = at - (first + count);
+                if (gap >= hz * 2) { first = at; count = 0; } // un hueco largo en la pista
+                else if (gap > hz / 50) Add(null, (int)gap, pos);
+                Add(piece, n, pos);
             }
             if (first < 0) first = pos; // el sonido acaba antes que el video
+            // Sin imagen manda el sonido, y lo que dice el archivo que dura puede ser una estimacion.
+            if (s.Alone && s.Run) engine.SoundLength(opened, (long)((first + count) * 10000000.0 / hz), reader.End);
         }
 
         void Add(float[] from, int n, long pos)

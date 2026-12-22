@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -87,7 +88,7 @@ namespace Vistazo
         /// <summary>Lo que necesita saber el hilo del sonido.</summary>
         public struct State
         {
-            public bool Quit, Run;
+            public bool Quit, Run, Alone; // Alone: no hay imagen
             public int Version, Jump;
             public string Path;
             public double Rate;
@@ -100,7 +101,7 @@ namespace Vistazo
             lock (sync)
                 return new State
                 {
-                    Quit = quit, Run = Running && loaded, Version = version, Jump = jump, Path = path, Rate = rate, Volume = muted ? 0 : volume, Time = clock, Stamp = stamp
+                    Quit = quit, Run = Running && loaded, Alone = noVideo, Version = version, Jump = jump, Path = path, Rate = rate, Volume = muted ? 0 : volume, Time = clock, Stamp = stamp
                 };
         }
 
@@ -363,6 +364,12 @@ namespace Vistazo
             }
             Sweep();
             if (reader != null) { reader.Dispose(); reader = null; }
+            if (Folder.IsAudio(file))
+            {
+                new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(); // si no se puede leer, que se sepa por que
+                lock (sync) if (v == version) { noVideo = true; OnlySound(); }
+                return;
+            }
             try { reader = new Reader(file, true, canvas.Manager); }
             catch (Exception e)
             {
@@ -397,6 +404,17 @@ namespace Vistazo
                 if (ok) duration = Math.Max(duration, length);
                 OnlySound();
             }
+        }
+        /// <summary>Hasta donde se sabe que llega el sonido, cuando no hay imagen.</summary>
+        /// <param name="sure">Ya se ha visto el final.</param>
+        public void SoundLength(int v, long length, bool sure)
+        {
+            lock (sync)
+            {
+                if (v != version || !noVideo || !playing || length == duration || length < duration && !sure) return;
+                duration = Math.Max(length, Clock);
+            }
+            drawWake.Set();
         }
         void OnlySound()
         {

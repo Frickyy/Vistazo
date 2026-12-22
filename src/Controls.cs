@@ -105,6 +105,45 @@ namespace Vistazo
         }
     }
 
+    /// <summary>Boton de ventana (minimizar, restaurar, cerrar), como los de Windows.</summary>
+    class CaptionBtn : Widget
+    {
+        readonly Color hot;
+        public CaptionBtn(string icon, Color hot)
+        {
+            Text = icon; this.hot = hot; TabStop = false; AccessibleRole = AccessibleRole.PushButton;
+            SetStyle(ControlStyles.Selectable, false);
+        }
+        protected override void OnMouseDown(MouseEventArgs e) { } // sin quedarse con el teclado
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Hot ? hot : BackColor);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Theme.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+    }
+
+    /// <summary>Lo que se ve con un archivo de audio: una nota y el nombre.</summary>
+    class SongView : Control
+    {
+        readonly Font note = new Font("Segoe MDL2 Assets", 54f);
+        public SongView()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Black; ForeColor = Theme.Text; Font = Theme.Big;
+        }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            int m = Theme.S(40), wide = Math.Max(1, Width - 2 * m), icon = Theme.S(84), gap = Theme.S(22), line = Theme.S(28);
+            int lines = TextRenderer.MeasureText(e.Graphics, Text, Font, new Size(wide, 0), flags | TextFormatFlags.WordBreak).Height > line * 3 / 2 ? 2 : 1;
+            int y = (Height - icon - gap - lines * line) / 2;
+            TextRenderer.DrawText(e.Graphics, "\uE8D6", note, new Rectangle(0, y, Width, icon), Theme.Accent, flags | TextFormatFlags.VerticalCenter | TextFormatFlags.NoClipping);
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(m, y + icon + gap, wide, lines * line), ForeColor, flags | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
+        }
+    }
+
     /// <summary>Deslizador por pasos: los valores no tienen que estar repartidos por igual.</summary>
     class Slider : Widget
     {

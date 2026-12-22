@@ -1,6 +1,6 @@
 # Vistazo
 
-Reproductor de video y visor de fotos liviano para Windows 10 y 11 de 64 bits. Los videos van a x0.25, x0.5, x0.75, x1, x1.25, x1.5, x2 o x4, y tanto pausar como cambiar de velocidad es inmediato.
+Reproductor de video y audio y visor de fotos liviano para Windows 10 y 11 de 64 bits. Los videos y el audio van a x0.25, x0.5, x0.75, x1, x1.25, x1.5, x2 o x4, y tanto pausar como cambiar de velocidad es inmediato.
 
 ## Instalar
 
@@ -8,13 +8,13 @@ Bajá `Vistazo.zip` de la [última versión](https://github.com/Frickyy/Vistazo/
 
 ## Usar
 
-Con las flechas de la barra pasás al video o la foto de al lado en la misma carpeta. Si tenés la carpeta abierta en el Explorador, sigue ese orden; si no, va por nombre.
+Con las flechas de la barra pasás al video, la foto o el audio de al lado en la misma carpeta. Si tenés la carpeta abierta en el Explorador, sigue ese orden; si no, va por nombre.
 
 En las fotos y en los videos en pausa podés hacer zoom con la ruedita y mover la imagen arrastrándola. Al seguir reproduciendo, el video vuelve a verse entero.
 
-El volumen va de 1 a 100. Al cerrar, el volumen y el silencio se guardan en `vistazo.ini`, junto al programa, y vuelven igual la próxima vez.
+El volumen va de 1 a 100. Al cerrar, el volumen y el silencio se guardan en `vistazo.ini`, junto al programa, y vuelven igual la próxima vez. También se guardan el tamaño y el lugar de la ventana, y si estaba maximizada o en pantalla completa.
 
-Usa los decodificadores de Windows y la placa de video, así que no hay que instalar nada. Con la ventana minimizada sigue solo el sonido y casi no gasta. Abrí `Vistazo.exe` y arrastrá un video o una foto a la ventana, o usá **Abrir con** desde el Explorador.
+Usa los decodificadores de Windows y la placa de video, así que no hay que instalar nada. Con la ventana minimizada sigue solo el sonido y casi no gasta. Abrí `Vistazo.exe` y arrastrá un video, una foto o un audio a la ventana, o usá **Abrir con** desde el Explorador.
 
 | Tecla | Qué hace |
 | --- | --- |
@@ -28,9 +28,12 @@ Usa los decodificadores de Windows y la placa de video, así que no hay que inst
 | ↑ y ↓ | Volumen |
 | M | Silenciar |
 | F o doble clic | Pantalla completa (Esc para salir) |
-| Ctrl + O | Abrir un video o una foto |
+| Mouse arriba a la derecha, en pantalla completa | Botones para minimizar, salir de pantalla completa y cerrar |
+| Ctrl + O | Abrir un video, una foto o un audio |
 
 Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC necesitan la extensión de Microsoft Store.
+
+De audio abre MP3, M4A, AAC, FLAC, WAV, WMA y AMR sin instalar nada. Para OGG, Opus, AIFF, AC3, DTS, APE, WavPack y otros usa Windows si puede o, si no, ffmpeg.
 
 ## Compilar
 

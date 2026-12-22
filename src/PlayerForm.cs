@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Vistazo")]
 [assembly: System.Reflection.AssemblyProduct("Vistazo")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
 
 namespace Vistazo
 {
@@ -83,8 +83,14 @@ namespace Vistazo
         readonly Label hint = new Label
         {
             ForeColor = Theme.Dim, BackColor = Color.Black, Font = Theme.Big, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
-            Cursor = Cursors.Hand, Text = "Arrastra un vídeo o una foto aquí, o haz clic para abrir"
+            Cursor = Cursors.Hand, Text = "Arrastra un vídeo, una foto o un audio aquí, o haz clic para abrir"
         };
+        readonly SongView song = new SongView { Visible = false };
+        /// <summary>Los botones de la ventana, que a pantalla completa salen al llevar el raton a su esquina.</summary>
+        readonly Panel caption = new Panel { BackColor = Theme.Card, Visible = false };
+        readonly CaptionBtn minimize = new CaptionBtn("\uE921", Theme.FieldHot) { AccessibleName = "Minimizar" },
+            restore = new CaptionBtn("\uE923", Theme.FieldHot) { AccessibleName = "Salir de pantalla completa" },
+            close = new CaptionBtn("\uE8BB", Color.FromArgb(196, 43, 28)) { AccessibleName = "Cerrar" };
         readonly SeekBar seek = new SeekBar { Enabled = false };
         readonly Label time = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleRight, Text = "0:00 / 0:00" };
         readonly Btn play = new Btn(PlayIcon, true) { AccessibleName = "Reproducir o pausar", Enabled = false },
@@ -96,6 +102,7 @@ namespace Vistazo
         readonly Slider volume = new Slider(Enumerable.Range(1, 100).ToArray()) { AccessibleName = "Volumen" };
         readonly Label level = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleLeft }; // el volumen en numero
         readonly Settings settings = Settings.Load();
+        Settings before;         // como estaba todo al abrir
         readonly ToolTip tips = new ToolTip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
 
@@ -109,7 +116,8 @@ namespace Vistazo
         string wanted;           // foto que se quiere ver; null si es un video
         bool decoding;           // hay una foto leyendose
         bool compact;            // barra baja, sin controles de video
-        bool loaded, muted, fullscreen, cursorHidden, awake; // loaded: hay un video listo
+        bool loaded, muted, fullscreen, cursorHidden; // loaded: hay un video o un audio listo
+        uint awake;              // lo que se le ha pedido a Windows que no apague
         int speed = 3; // x1
         Rectangle normalBounds;
         FormWindowState normalState;
@@ -124,16 +132,15 @@ namespace Vistazo
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             BackColor = Color.Black; ForeColor = Theme.Text; Font = Theme.Normal;
             AutoScaleMode = AutoScaleMode.None;
-            StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true; AllowDrop = true;
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            int w = Math.Max(S(920), area.Width * 6 / 10);
-            ClientSize = new Size(w, w * 9 / 16 + S(BarHeight));
             MinimumSize = SizeFromClientSize(new Size(S(920), S(BarHeight + 240)));
+            PlaceWindow();
 
             var icons = new Font("Segoe MDL2 Assets", 11f);
             play.Font = mute.Font = full.Font = back.Font = next.Font = icons;
-            Controls.Add(bar); Controls.Add(hint); Controls.Add(view); Controls.Add(video); // la barra, por encima de todo
+            minimize.Font = restore.Font = close.Font = new Font("Segoe MDL2 Assets", 7.5f);
+            caption.Controls.AddRange(new Control[] { minimize, restore, close });
+            Controls.Add(caption); Controls.Add(bar); Controls.Add(hint); Controls.Add(song); Controls.Add(view); Controls.Add(video); // los botones y la barra, por encima de todo
             bar.Controls.AddRange(new Control[] { seek, time, back, next, play, mute, volume, level, open, full });
             for (int i = 0; i < Rates.Length; i++)
             {
@@ -147,7 +154,10 @@ namespace Vistazo
             tips.SetToolTip(mute, "Silenciar (M)");
             tips.SetToolTip(volume, "Volumen (flechas arriba y abajo)");
             tips.SetToolTip(full, "Pantalla completa (F o doble clic)");
-            tips.SetToolTip(open, "Abrir un vídeo o una foto (Ctrl + O)");
+            tips.SetToolTip(minimize, "Minimizar");
+            tips.SetToolTip(restore, "Salir de pantalla completa (Esc)");
+            tips.SetToolTip(close, "Cerrar");
+            tips.SetToolTip(open, "Abrir un vídeo, una foto o un audio (Ctrl + O)");
             tips.SetToolTip(back, "Archivo anterior de la carpeta (Re Pág)");
             tips.SetToolTip(next, "Archivo siguiente de la carpeta (Av Pág)");
 
@@ -158,14 +168,19 @@ namespace Vistazo
             next.Click += delegate { Go(1); };
             open.Click += delegate { Browse(); };
             full.Click += delegate { ToggleFullscreen(); };
+            minimize.Click += delegate { WindowState = FormWindowState.Minimized; };
+            restore.Click += delegate { ToggleFullscreen(); };
+            close.Click += delegate { Close(); };
             hint.Click += delegate { Browse(); };
             // Con zoom el boton sirve para arrastrar: entonces se espera a ver si se mueve antes de seguir con el video.
             video.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left && e.Clicks == 1 && !StartPan(e)) TogglePlay(); };
             video.MouseUp += (s, e) => { if (panning && !panned) { panning = false; TogglePlay(); } };
             view.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) StartPan(e); };
-            foreach (var c in new Control[] { video, view }) { c.MouseMove += (s, e) => Pan(e); c.MouseCaptureChanged += delegate { panning = false; }; }
+            foreach (var c in new Control[] { video, view }) { c.MouseMove += (s, e) => { Pan(e); MouseMoved(); }; c.MouseCaptureChanged += delegate { panning = false; }; }
+            song.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left && e.Clicks == 1) TogglePlay(); };
+            song.MouseMove += delegate { MouseMoved(); };
             // El primer clic del doble ya ha pausado: se deshace.
-            video.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) { TogglePlay(); ToggleFullscreen(); } };
+            foreach (var c in new Control[] { video, song }) c.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) { TogglePlay(); ToggleFullscreen(); } };
             view.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleFullscreen(); };
             // Al arrastrar no se piden saltos mas rapido de lo que la grafica los resuelve.
             seek.Changed += delegate { if (loaded) { if (!engine.Seeking) engine.Position = seek.Value * engine.Duration; ShowTime(); } };
@@ -183,6 +198,46 @@ namespace Vistazo
             if (file != null) Shown += delegate { OpenFile(file); };
         }
 
+        // ---- Tamaño y lugar de la ventana ----
+        /// <summary>Como se dejo la ultima vez o, si no se sabe o esa pantalla ya no esta, en el centro.</summary>
+        void PlaceWindow()
+        {
+            StartPosition = FormStartPosition.Manual;
+            var r = settings.Window;
+            var title = new Rectangle(r.X + S(60), r.Y, Math.Max(1, r.Width - S(120)), S(30)); // de ahi se agarra: tiene que verse
+            var area = Rectangle.Empty;
+            foreach (var s in Screen.AllScreens) if (s.WorkingArea.IntersectsWith(title)) { area = s.WorkingArea; break; }
+            if (r.IsEmpty || area.IsEmpty)
+            {
+                area = Screen.FromPoint(Cursor.Position).WorkingArea;
+                int w = Math.Max(S(920), area.Width * 6 / 10);
+                var size = SizeFromClientSize(new Size(w, w * 9 / 16 + S(BarHeight)));
+                r = new Rectangle(area.X + (area.Width - size.Width) / 2, area.Y + (area.Height - size.Height) / 2, size.Width, size.Height);
+            }
+            Bounds = r;
+            if (settings.Maximized && !settings.Fullscreen) WindowState = FormWindowState.Maximized;
+            normalState = settings.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+            normalBounds = Bounds;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            if (settings.Fullscreen) { var state = normalState; ToggleFullscreen(); normalState = state; }
+            before = Now();
+            base.OnLoad(e);
+        }
+
+        /// <summary>Lo que habria que recordar si se cerrara ahora.</summary>
+        Settings Now()
+        {
+            bool normal = !fullscreen && WindowState == FormWindowState.Normal;
+            return new Settings
+            {
+                Volume = volume.Value, Muted = muted, Fullscreen = fullscreen, Maximized = normalState == FormWindowState.Maximized,
+                Window = fullscreen ? normalBounds : normal ? Bounds : RestoreBounds
+            };
+        }
+
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         protected override void OnHandleCreated(EventArgs e)
         {
@@ -194,9 +249,9 @@ namespace Vistazo
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             wanted = null;
-            settings.Save(volume.Value, muted);
+            if (before != null) Now().Save(before);
             timer.Dispose();
-            KeepAwake(false);
+            KeepAwake(0);
             HideCursor(false);
             CloseEngine();
             base.OnFormClosed(e);
@@ -205,6 +260,7 @@ namespace Vistazo
         protected override void OnResize(EventArgs e)
         {
             if (engine != null) engine.Hidden = WindowState == FormWindowState.Minimized;
+            if (!fullscreen && WindowState != FormWindowState.Minimized) normalState = WindowState;
             base.OnResize(e);
         }
 
@@ -215,7 +271,10 @@ namespace Vistazo
             int w = ClientSize.Width, h = ClientSize.Height, b = S(compact ? PhotoBarHeight : BarHeight);
             bar.SetBounds(0, h - b, w, b);
             var area = new Rectangle(0, 0, w, fullscreen ? h : h - b); // a pantalla completa la barra tapa el video, no lo encoge
-            hint.Bounds = view.Bounds = area;
+            hint.Bounds = song.Bounds = view.Bounds = area;
+            int cw = S(46);
+            caption.SetBounds(w - 3 * cw, 0, 3 * cw, S(32)); // hasta el borde: basta con tirar el raton a la esquina
+            minimize.SetBounds(0, 0, cw, S(32)); restore.SetBounds(cw, 0, cw, S(32)); close.SetBounds(2 * cw, 0, cw, S(32));
             bool resized = video.Bounds != area;
             video.Bounds = area;
             if (resized) PlaceImage(false);
@@ -239,11 +298,11 @@ namespace Vistazo
         // ---- Abrir ----
         void Browse()
         {
-            string videos = "*" + string.Join(";*", Folder.Videos), photos = "*" + string.Join(";*", Folder.Photos);
+            string videos = "*" + string.Join(";*", Folder.Videos), photos = "*" + string.Join(";*", Folder.Photos), audios = "*" + string.Join(";*", Folder.Audios);
             using (var d = new OpenFileDialog // Windows recuerda la ultima carpeta usada
             {
-                Title = "Abrir vídeo o foto",
-                Filter = "Vídeos y fotos|" + videos + ";" + photos + "|Vídeos|" + videos + "|Fotos|" + photos + "|Todos los archivos|*.*"
+                Title = "Abrir vídeo, foto o audio",
+                Filter = "Vídeos, fotos y audio|" + videos + ";" + photos + ";" + audios + "|Vídeos|" + videos + "|Fotos|" + photos + "|Audio|" + audios + "|Todos los archivos|*.*"
             })
             {
                 if (d.ShowDialog(this) == DialogResult.OK) OpenFile(d.FileName);
@@ -286,11 +345,11 @@ namespace Vistazo
         {
             if (wanted != null) return; // mientras cargaba se ha pasado a una foto
             loaded = true;
-            if (!engine.HasVideo) hint.Text = "Este archivo solo tiene audio";
+            song.Text = Path.GetFileNameWithoutExtension(current);
             seek.Enabled = play.Enabled = true;
             seek.Value = 0;
             zoom.Reset();
-            Switch(engine.HasVideo ? (Control)video : hint, false);
+            Switch(engine.HasVideo ? (Control)video : song, false);
             PlaceImage(false);
             RefreshState();
             GC.Collect(); // soltar ya el decodificador del video anterior, que ocupa memoria de la grafica
@@ -304,6 +363,8 @@ namespace Vistazo
             string why = hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003) ? "No encuentro ese archivo"
                 : hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020) ? "Otro programa está usando ese archivo o no tienes permiso para leerlo"
                 : photo ? "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store."
+                : current != null && Folder.IsAudio(current) ? Ffmpeg.Find() != null ? "No se puede reproducir este audio. Puede que el archivo esté dañado."
+                    : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg."
                 : "Windows no puede reproducir este vídeo.\nSi es HEVC (H.265), hace falta la extensión de vídeo HEVC de Microsoft Store.";
             hint.Text = why + "\n\nHaz clic para abrir otro";
             time.Text = "0:00 / 0:00";
@@ -312,7 +373,7 @@ namespace Vistazo
             RefreshState();
         }
 
-        /// <summary>Deja a la vista solo el video, la foto o el aviso, con la barra que le toca.</summary>
+        /// <summary>Deja a la vista solo el video, la foto, el audio o el aviso, con la barra que le toca.</summary>
         void Switch(Control what, bool photo)
         {
             SuspendLayout();
@@ -322,7 +383,7 @@ namespace Vistazo
                 foreach (var c in new Control[] { seek, play, mute, volume, level }) c.Visible = !photo;
                 foreach (var c in speeds) c.Visible = !photo;
             }
-            video.Visible = what == video; view.Visible = what == view; hint.Visible = what == hint;
+            video.Visible = what == video; view.Visible = what == view; song.Visible = what == song; hint.Visible = what == hint;
             ResumeLayout(false);
             PerformLayout();
             if (what != view) view.Clear();
@@ -512,19 +573,32 @@ namespace Vistazo
         {
             bool playing = loaded && !engine.Paused;
             play.Text = playing ? PauseIcon : PlayIcon;
-            KeepAwake(playing);
+            KeepAwake(!playing ? 0 : engine.HasVideo ? 2u : 1u); // con musica la pantalla se puede apagar
             timer.Enabled = playing || fullscreen; // en pausa no se gasta nada
             if (loaded) ShowTime();
         }
 
         void Tick()
         {
-            if (loaded && bar.Visible && WindowState != FormWindowState.Minimized)
-                ShowPosition();
+            if (WindowState == FormWindowState.Minimized) return;
+            if (loaded && bar.Visible) ShowPosition();
             if (!fullscreen) return;
-            if (Cursor.Position != lastMouse) { lastMouse = Cursor.Position; lastMove = Environment.TickCount; ShowBar(true); }
-            else if (unchecked(Environment.TickCount - lastMove) > HideAfter && !seek.Dragging && !bar.ClientRectangle.Contains(bar.PointToClient(lastMouse)))
+            MouseMoved();
+            if (unchecked(Environment.TickCount - lastMove) > HideAfter && !seek.Dragging && !bar.ClientRectangle.Contains(bar.PointToClient(lastMouse)))
                 ShowBar(false);
+        }
+
+        /// <summary>A pantalla completa, mover el raton saca la barra y, cerca de su esquina, los botones de la ventana.</summary>
+        void MouseMoved()
+        {
+            if (!fullscreen || Cursor.Position == lastMouse) return;
+            lastMouse = Cursor.Position; lastMove = Environment.TickCount;
+            ShowBar(true);
+            var zone = caption.Bounds;
+            zone.Inflate(S(40), S(30));
+            var at = PointToClient(lastMouse);
+            bool near = zone.Contains(at) && ClientRectangle.Contains(at);
+            if (near != caption.Visible && (!near || MouseButtons == MouseButtons.None)) caption.Visible = near; // arrastrando no estorban
         }
 
         void ShowTime()
@@ -539,11 +613,12 @@ namespace Vistazo
         }
 
         [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
-        void KeepAwake(bool on)
+        /// <param name="what">0 nada, 1 que el equipo no se duerma, 2 que tampoco se apague la pantalla.</param>
+        void KeepAwake(uint what)
         {
-            if (on == awake) return;
-            awake = on;
-            SetThreadExecutionState(on ? 0x80000002 : 0x80000000); // que la pantalla no se apague durante el video
+            if (what == awake) return;
+            awake = what;
+            SetThreadExecutionState(0x80000000 | what);
         }
 
         // ---- Pantalla completa ----
@@ -564,10 +639,12 @@ namespace Vistazo
             }
             else
             {
+                var state = normalState; // cambia en cuanto se toca la ventana
                 ShowBar(true);
+                caption.Visible = false;
                 FormBorderStyle = FormBorderStyle.Sizable;
                 Bounds = normalBounds;
-                WindowState = normalState;
+                WindowState = state;
             }
             ResumeLayout(true);
             RefreshState();
@@ -576,6 +653,7 @@ namespace Vistazo
         void ShowBar(bool on)
         {
             if (bar.Visible != on) bar.Visible = on;
+            if (!on) caption.Visible = false; // tambien con el raton encima: hay quien lo aparta a la esquina
             HideCursor(!on);
         }
 

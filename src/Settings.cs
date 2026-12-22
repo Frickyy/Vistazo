@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace Vistazo
@@ -9,6 +12,8 @@ namespace Vistazo
     {
         public int Volume = 100; // de 1 a 100
         public bool Muted;
+        public Rectangle Window; // la ventana sin maximizar; vacia si no se sabe
+        public bool Maximized, Fullscreen;
 
         static string FilePath { get { return Path.Combine(Application.StartupPath, "vistazo.ini"); } }
 
@@ -20,11 +25,16 @@ namespace Vistazo
                 foreach (string line in File.ReadAllLines(FilePath))
                 {
                     string[] p = line.Split(new[] { '=' }, 2);
-                    int v;
-                    if (p.Length < 2 || !int.TryParse(p[1].Trim(), out v)) continue;
+                    int[] v;
+                    try { v = p.Length < 2 ? new int[0] : p[1].Split(',').Select(int.Parse).ToArray(); }
+                    catch (Exception) { continue; } // no son numeros, o no caben
                     string key = p[0].Trim().ToLowerInvariant();
-                    if (key == "volumen") s.Volume = Theme.Clamp(v, 1, 100);
-                    else if (key == "silenciado") s.Muted = v != 0;
+                    if (key == "ventana" && v.Length == 4 && v[2] > 0 && v[3] > 0) s.Window = new Rectangle(v[0], v[1], v[2], v[3]);
+                    if (v.Length != 1) continue;
+                    if (key == "volumen") s.Volume = Theme.Clamp(v[0], 1, 100);
+                    else if (key == "silenciado") s.Muted = v[0] != 0;
+                    else if (key == "maximizada") s.Maximized = v[0] != 0;
+                    else if (key == "completa") s.Fullscreen = v[0] != 0;
                 }
             }
             catch (IOException) { } // la primera vez no existe
@@ -32,12 +42,21 @@ namespace Vistazo
             return s;
         }
 
-        /// <summary>Solo escribe si ha cambiado: con varias ventanas abiertas, la que no se ha tocado no pisa a la otra.</summary>
-        public void Save(int volume, bool muted)
+        /// <summary>Guarda solo lo que ha cambiado desde antes: con varias ventanas abiertas, una no pisa lo que se toco en otra.</summary>
+        public void Save(Settings before)
         {
-            if (volume == Volume && muted == Muted) return;
-            Volume = volume; Muted = muted;
-            try { File.WriteAllText(FilePath, "volumen=" + volume + "\r\nsilenciado=" + (muted ? 1 : 0) + "\r\n"); }
+            var now = Load();
+            bool sound = Volume != before.Volume || Muted != before.Muted;
+            bool window = Window != before.Window || Maximized != before.Maximized || Fullscreen != before.Fullscreen;
+            if (!sound && !window) return;
+            if (sound) { now.Volume = Volume; now.Muted = Muted; }
+            if (window) { now.Window = Window; now.Maximized = Maximized; now.Fullscreen = Fullscreen; }
+            var lines = new List<string> { "volumen=" + now.Volume, "silenciado=" + (now.Muted ? 1 : 0) };
+            var w = now.Window;
+            if (!w.IsEmpty) lines.Add("ventana=" + w.X + "," + w.Y + "," + w.Width + "," + w.Height);
+            lines.Add("maximizada=" + (now.Maximized ? 1 : 0));
+            lines.Add("completa=" + (now.Fullscreen ? 1 : 0));
+            try { File.WriteAllLines(FilePath, lines); }
             catch (IOException) { } // carpeta de solo lectura: se usa igual, pero no se recuerda
             catch (UnauthorizedAccessException) { }
         }

@@ -6,12 +6,19 @@ using System.Runtime.InteropServices;
 
 namespace Vistazo
 {
-    /// <summary>Las fotos y los videos de una carpeta, en el mismo orden en que los muestra el Explorador.</summary>
+    /// <summary>Las fotos, los videos y el audio de una carpeta, en el mismo orden en que los muestra el Explorador.</summary>
     class Folder
     {
         public static readonly string[] Videos = { ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".ts", ".3gp" };
         public static readonly string[] Photos = { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl" };
 
+        public static readonly string[] Audios = { ".mp3", ".m4a", ".m4b", ".m4r", ".aac", ".flac", ".wav", ".wma", ".ogg", ".oga", ".opus", ".aif", ".aiff", ".aifc",
+            ".amr", ".awb", ".3ga", ".mp2", ".mpa", ".mka", ".weba", ".ac3", ".eac3", ".dts", ".ape", ".wv", ".tta", ".tak", ".mpc", ".spx", ".au", ".snd", ".caf", ".ra", ".dsf", ".dff", ".voc", ".w64" };
+        // Windows no los conoce, y con alguno se confunde: un DTS lo toma por un MP3 y suena ruido.
+        static readonly string[] Foreign = { ".dts", ".ape", ".wv", ".tta", ".tak", ".mpc", ".spx", ".au", ".snd", ".caf", ".ra", ".dsf", ".dff", ".voc", ".w64" };
+
+        public static bool IsAudio(string path) { return Has(Audios, path); }
+        public static bool IsForeign(string path) { return Has(Foreign, path); }
         public static bool IsPhoto(string path) { return Has(Photos, path); }
         static bool Has(string[] list, string path) { return Array.IndexOf(list, Path.GetExtension(path).ToLowerInvariant()) >= 0; }
 
@@ -55,7 +62,7 @@ namespace Vistazo
             var list = new List<FileInfo>();
             stamp = Directory.GetLastWriteTimeUtc(Dir);
             foreach (var f in new DirectoryInfo(Dir).EnumerateFiles())
-                if ((Has(Videos, f.Name) || Has(Photos, f.Name)) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) list.Add(f);
+                if ((Has(Videos, f.Name) || Has(Photos, f.Name) || Has(Audios, f.Name)) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) list.Add(f);
             list.Sort(Compare);
             files = list.ConvertAll(f => f.FullName);
         }
