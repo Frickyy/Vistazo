@@ -1,0 +1,616 @@
+using System;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+[assembly: System.Reflection.AssemblyTitle("Vistazo")]
+[assembly: System.Reflection.AssemblyProduct("Vistazo")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+
+namespace Vistazo
+{
+    static class PlayerProgram
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new PlayerForm(args.Length > 0 ? args[0] : null));
+        }
+    }
+
+    /// <summary>Barra de progreso. Solo se redibuja cuando avanza al menos un pixel.</summary>
+    class SeekBar : Widget
+    {
+        double value; // de 0 a 1
+        public bool Dragging { get; private set; }
+        public event Action Released;
+
+        public SeekBar() { Cursor = Cursors.Hand; TabStop = false; AccessibleRole = AccessibleRole.Slider; AccessibleName = "Posición"; }
+
+        int Pad { get { return Theme.S(8); } }
+        int Pixel(double v) { return (int)(v * (Width - 2 * Pad)); }
+        public double Value
+        {
+            get { return value; }
+            set { bool moved = Pixel(value) != Pixel(this.value); this.value = value; if (moved) Invalidate(); }
+        }
+
+        void FromMouse(int x)
+        {
+            value = Math.Max(0, Math.Min(1, (x - Pad) / (double)Math.Max(1, Width - 2 * Pad)));
+            RaiseChanged();
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) { Dragging = true; FromMouse(e.X); }
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { if (Dragging) FromMouse(e.X); base.OnMouseMove(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { Stop(); base.OnMouseUp(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { Stop(); base.OnMouseCaptureChanged(e); }
+        void Stop()
+        {
+            if (!Dragging) return;
+            Dragging = false;
+            if (Released != null) Released();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            float y = Height / 2f, w = Width - 2 * Pad, x = Pad + Pixel(value), t = Theme.S(5), r = Theme.S(Hot || Dragging ? 8 : 6);
+            Theme.Fill(e.Graphics, new RectangleF(Pad, y - t / 2, w, t), t / 2, Theme.FieldHot);
+            if (!Enabled) return;
+            if (x > Pad + t) Theme.Fill(e.Graphics, new RectangleF(Pad, y - t / 2, x - Pad, t), t / 2, Theme.Accent);
+            using (var b = new SolidBrush(Hot || Dragging ? Theme.AccentHot : Theme.Accent)) e.Graphics.FillEllipse(b, x - r, y - r, 2 * r, 2 * r);
+        }
+    }
+
+    class PlayerForm : Form
+    {
+        static readonly double[] Rates = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4 };
+        const string PlayIcon = "\uE768", PauseIcon = "\uE769", SoundIcon = "\uE767", MuteIcon = "\uE74F", FullIcon = "\uE740", WindowIcon = "\uE73F",
+            BackIcon = "\uE76B", NextIcon = "\uE76C";
+        const int BarHeight = 88, PhotoBarHeight = 54, HideAfter = 2000; // ms sin mover el raton en pantalla completa
+
+        readonly Panel video = new Panel { BackColor = Color.Black }, bar = new Panel { BackColor = Theme.Card };
+        readonly PhotoView view = new PhotoView { Visible = false };
+        readonly Label hint = new Label
+        {
+            ForeColor = Theme.Dim, BackColor = Color.Black, Font = Theme.Big, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
+            Cursor = Cursors.Hand, Text = "Arrastra un vídeo o una foto aquí, o haz clic para abrir"
+        };
+        readonly SeekBar seek = new SeekBar { Enabled = false };
+        readonly Label time = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleRight, Text = "0:00 / 0:00" };
+        readonly Btn play = new Btn(PlayIcon, true) { AccessibleName = "Reproducir o pausar", Enabled = false },
+            mute = new Btn(SoundIcon, true) { AccessibleName = "Silenciar" },
+            back = new Btn(BackIcon) { AccessibleName = "Archivo anterior", Enabled = false },
+            next = new Btn(NextIcon) { AccessibleName = "Archivo siguiente", Enabled = false },
+            full = new Btn(FullIcon) { AccessibleName = "Pantalla completa" }, open = new Btn("Abrir");
+        readonly Btn[] speeds = new Btn[Rates.Length];
+        readonly Slider volume = new Slider(Enumerable.Range(1, 100).ToArray()) { AccessibleName = "Volumen" };
+        readonly Label level = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleLeft }; // el volumen en numero
+        readonly Settings settings = Settings.Load();
+        readonly ToolTip tips = new ToolTip();
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
+
+        Engine engine;
+        readonly Zoom zoom = new Zoom();
+        bool panning, panned;    // boton apretado con zoom; ya se ha movido
+        Point panFrom;
+        readonly SynchronizationContext ui = SynchronizationContext.Current;
+        Folder folder;
+        string current;          // archivo abierto
+        string wanted;           // foto que se quiere ver; null si es un video
+        bool decoding;           // hay una foto leyendose
+        bool compact;            // barra baja, sin controles de video
+        bool loaded, muted, fullscreen, cursorHidden, awake; // loaded: hay un video listo
+        int speed = 3; // x1
+        Rectangle normalBounds;
+        FormWindowState normalState;
+        Point lastMouse;
+        int lastMove;
+
+        static int S(int v) { return Theme.S(v); }
+
+        public PlayerForm(string file)
+        {
+            Text = "Vistazo";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            BackColor = Color.Black; ForeColor = Theme.Text; Font = Theme.Normal;
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            KeyPreview = true; AllowDrop = true;
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int w = Math.Max(S(920), area.Width * 6 / 10);
+            ClientSize = new Size(w, w * 9 / 16 + S(BarHeight));
+            MinimumSize = SizeFromClientSize(new Size(S(920), S(BarHeight + 240)));
+
+            var icons = new Font("Segoe MDL2 Assets", 11f);
+            play.Font = mute.Font = full.Font = back.Font = next.Font = icons;
+            Controls.Add(bar); Controls.Add(hint); Controls.Add(view); Controls.Add(video); // la barra, por encima de todo
+            bar.Controls.AddRange(new Control[] { seek, time, back, next, play, mute, volume, level, open, full });
+            for (int i = 0; i < Rates.Length; i++)
+            {
+                int k = i;
+                speeds[i] = new Btn("x" + Rates[i].ToString(CultureInfo.InvariantCulture), true) { AccessibleName = "Velocidad x" + Rates[i], Selected = i == speed };
+                speeds[i].Click += delegate { SetSpeed(k); };
+                tips.SetToolTip(speeds[i], "Velocidad (teclas - y +)");
+                bar.Controls.Add(speeds[i]);
+            }
+            tips.SetToolTip(play, "Reproducir o pausar (Espacio). Fotograma a fotograma: coma y punto");
+            tips.SetToolTip(mute, "Silenciar (M)");
+            tips.SetToolTip(volume, "Volumen (flechas arriba y abajo)");
+            tips.SetToolTip(full, "Pantalla completa (F o doble clic)");
+            tips.SetToolTip(open, "Abrir un vídeo o una foto (Ctrl + O)");
+            tips.SetToolTip(back, "Archivo anterior de la carpeta (Re Pág)");
+            tips.SetToolTip(next, "Archivo siguiente de la carpeta (Av Pág)");
+
+            play.Click += delegate { TogglePlay(); };
+            mute.Click += delegate { ToggleMute(); };
+            volume.Changed += delegate { muted = false; ApplyVolume(); };
+            back.Click += delegate { Go(-1); };
+            next.Click += delegate { Go(1); };
+            open.Click += delegate { Browse(); };
+            full.Click += delegate { ToggleFullscreen(); };
+            hint.Click += delegate { Browse(); };
+            // Con zoom el boton sirve para arrastrar: entonces se espera a ver si se mueve antes de seguir con el video.
+            video.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left && e.Clicks == 1 && !StartPan(e)) TogglePlay(); };
+            video.MouseUp += (s, e) => { if (panning && !panned) { panning = false; TogglePlay(); } };
+            view.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) StartPan(e); };
+            foreach (var c in new Control[] { video, view }) { c.MouseMove += (s, e) => Pan(e); c.MouseCaptureChanged += delegate { panning = false; }; }
+            // El primer clic del doble ya ha pausado: se deshace.
+            video.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) { TogglePlay(); ToggleFullscreen(); } };
+            view.MouseDoubleClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleFullscreen(); };
+            // Al arrastrar no se piden saltos mas rapido de lo que la grafica los resuelve.
+            seek.Changed += delegate { if (loaded) { if (!engine.Seeking) engine.Position = seek.Value * engine.Duration; ShowTime(); } };
+            seek.Released += delegate { if (loaded) engine.Position = seek.Value * engine.Duration; };
+            DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            DragDrop += (s, e) =>
+            {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Length > 0) { Activate(); OpenFile(files[0]); }
+            };
+            timer.Tick += delegate { Tick(); };
+            volume.Value = settings.Volume;
+            muted = settings.Muted;
+            ApplyVolume();
+            if (file != null) Shown += delegate { OpenFile(file); };
+        }
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            int on = 1;
+            DwmSetWindowAttribute(Handle, 20, ref on, 4); // barra de titulo oscura
+            base.OnHandleCreated(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            wanted = null;
+            settings.Save(volume.Value, muted);
+            timer.Dispose();
+            KeepAwake(false);
+            HideCursor(false);
+            CloseEngine();
+            base.OnFormClosed(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            if (engine != null) engine.Hidden = WindowState == FormWindowState.Minimized;
+            base.OnResize(e);
+        }
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (speeds[speeds.Length - 1] == null || WindowState == FormWindowState.Minimized) return;
+            int w = ClientSize.Width, h = ClientSize.Height, b = S(compact ? PhotoBarHeight : BarHeight);
+            bar.SetBounds(0, h - b, w, b);
+            var area = new Rectangle(0, 0, w, fullscreen ? h : h - b); // a pantalla completa la barra tapa el video, no lo encoge
+            hint.Bounds = view.Bounds = area;
+            bool resized = video.Bounds != area;
+            video.Bounds = area;
+            if (resized) PlaceImage(false);
+
+            int m = S(12), row = b - S(46), rh = S(34), gap = S(4);
+            back.SetBounds(m, row, S(40), rh);
+            next.SetBounds(back.Right + gap, row, S(40), rh);
+            time.TextAlign = compact ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleRight;
+            if (compact) time.SetBounds(next.Right + S(12), row, S(200), rh); else time.SetBounds(w - m - S(130), S(8), S(130), S(26));
+            seek.SetBounds(m - S(4), S(8), w - 2 * m - S(134), S(26));
+            play.SetBounds(next.Right + S(12), row, S(48), rh);
+            mute.SetBounds(play.Right + gap, row, S(40), rh);
+            volume.SetBounds(mute.Right + gap, row, S(122), rh); // al menos un pixel por valor
+            level.SetBounds(volume.Right, row, S(32), rh);
+            full.SetBounds(w - m - S(40), row, S(40), rh);
+            open.SetBounds(full.Left - gap - S(64), row, S(64), rh);
+            int sw = S(48), x = open.Left - S(20) - speeds.Length * (sw + gap) + gap;
+            foreach (var s in speeds) { s.SetBounds(x, row, sw, rh); x += sw + gap; }
+        }
+
+        // ---- Abrir ----
+        void Browse()
+        {
+            string videos = "*" + string.Join(";*", Folder.Videos), photos = "*" + string.Join(";*", Folder.Photos);
+            using (var d = new OpenFileDialog // Windows recuerda la ultima carpeta usada
+            {
+                Title = "Abrir vídeo o foto",
+                Filter = "Vídeos y fotos|" + videos + ";" + photos + "|Vídeos|" + videos + "|Fotos|" + photos + "|Todos los archivos|*.*"
+            })
+            {
+                if (d.ShowDialog(this) == DialogResult.OK) OpenFile(d.FileName);
+            }
+        }
+
+        void OpenFile(string path)
+        {
+            loaded = false;
+            wanted = null;
+            panning = false;
+            if (engine != null) engine.Pause(); // que no siga sonando mientras carga lo siguiente
+            try
+            {
+                current = path = Path.GetFullPath(path);
+                ShowName();
+                if (Folder.IsPhoto(path)) LoadPhoto(path); else OpenVideo(path);
+                ReadFolder(Path.GetDirectoryName(path));
+            }
+            catch (Exception e) { OnFailed(Marshal.GetHRForException(e)); }
+        }
+
+        void OpenVideo(string path)
+        {
+            if (engine == null)
+            {
+                engine = new Engine(video.Handle, video.ClientSize, ui);
+                engine.Ready += OnReady;
+                engine.Failed += hr => { if (wanted == null) OnFailed(hr); };
+                engine.Moved += delegate { if (loaded) ShowPosition(); };
+                engine.Ended += delegate { if (loaded) { seek.Value = 1; RefreshState(); } };
+                engine.Hidden = WindowState == FormWindowState.Minimized;
+                ApplyVolume();
+            }
+            engine.Rate = Rates[speed];
+            engine.Open(path);
+        }
+
+        void OnReady()
+        {
+            if (wanted != null) return; // mientras cargaba se ha pasado a una foto
+            loaded = true;
+            if (!engine.HasVideo) hint.Text = "Este archivo solo tiene audio";
+            seek.Enabled = play.Enabled = true;
+            seek.Value = 0;
+            zoom.Reset();
+            Switch(engine.HasVideo ? (Control)video : hint, false);
+            PlaceImage(false);
+            RefreshState();
+            GC.Collect(); // soltar ya el decodificador del video anterior, que ocupa memoria de la grafica
+        }
+
+        void OnFailed(int hr)
+        {
+            bool photo = current != null && Folder.IsPhoto(current);
+            CloseEngine(); // si ha fallado la grafica hay que empezar de cero
+            seek.Enabled = play.Enabled = false;
+            string why = hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003) ? "No encuentro ese archivo"
+                : hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020) ? "Otro programa está usando ese archivo o no tienes permiso para leerlo"
+                : photo ? "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store."
+                : "Windows no puede reproducir este vídeo.\nSi es HEVC (H.265), hace falta la extensión de vídeo HEVC de Microsoft Store.";
+            hint.Text = why + "\n\nHaz clic para abrir otro";
+            time.Text = "0:00 / 0:00";
+            Switch(hint, photo);
+            ShowName();
+            RefreshState();
+        }
+
+        /// <summary>Deja a la vista solo el video, la foto o el aviso, con la barra que le toca.</summary>
+        void Switch(Control what, bool photo)
+        {
+            SuspendLayout();
+            if (compact != photo)
+            {
+                compact = photo;
+                foreach (var c in new Control[] { seek, play, mute, volume, level }) c.Visible = !photo;
+                foreach (var c in speeds) c.Visible = !photo;
+            }
+            video.Visible = what == video; view.Visible = what == view; hint.Visible = what == hint;
+            ResumeLayout(false);
+            PerformLayout();
+            if (what != view) view.Clear();
+            if (photo) CloseEngine(); // viendo fotos no hace falta: son mas de 100 MB
+        }
+
+        void CloseEngine()
+        {
+            loaded = false;
+            if (engine == null) return;
+            engine.Dispose();
+            engine = null;
+            GC.Collect();
+        }
+
+        // ---- Fotos ----
+        /// <summary>Se leen en otro hilo y de una en una: si se pasa rapido, las intermedias que no den tiempo se saltan.</summary>
+        void LoadPhoto(string path)
+        {
+            wanted = path;
+            if (decoding) return;
+            decoding = true;
+            var box = Size.Empty;
+            foreach (var s in Screen.AllScreens) box = new Size(Math.Max(box.Width, s.Bounds.Width), Math.Max(box.Height, s.Bounds.Height));
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                Image image = null;
+                Size full = Size.Empty;
+                bool more = false;
+                int hr = 0;
+                try { image = Photo.Load(path, box, out full, out more); }
+                catch (Exception e) { hr = Marshal.GetHRForException(e); }
+                ui.Post(delegate
+                {
+                    decoding = false;
+                    if (wanted == null) { if (image != null) image.Dispose(); return; } // ya se ha pasado a un video, o cerrado
+                    if (image != null)
+                    {
+                        zoom.Reset();
+                        view.Open(image, path, full, more);
+                        Switch(view, true); PlaceImage(false); ShowName(); RefreshState();
+                    }
+                    else if (wanted == path) OnFailed(hr);
+                    if (wanted != path) LoadPhoto(wanted);
+                }, null);
+            });
+        }
+
+        // ---- Archivos de al lado ----
+        void ReadFolder(string dir)
+        {
+            if (folder != null && folder.Dir.Equals(dir, StringComparison.OrdinalIgnoreCase)) return;
+            folder = null;
+            ThreadPool.QueueUserWorkItem(delegate // el Explorador puede tardar en contestar
+            {
+                Folder f;
+                try { f = new Folder(dir); } catch (Exception) { return; } // sin permiso para ver la carpeta: solo este archivo
+                ui.Post(delegate { if (dir == Path.GetDirectoryName(current)) { folder = f; ShowName(); } }, null);
+            });
+        }
+
+        void Go(int step)
+        {
+            if (folder == null) return;
+            string path = null;
+            try { path = folder.Beside(current, step); } catch (Exception) { } // carpeta borrada o disco desconectado
+            if (path != null) OpenFile(path); else ShowName();
+        }
+
+        /// <summary>Nombre y lugar en la carpeta, y si quedan archivos a cada lado.</summary>
+        void ShowName()
+        {
+            int i = folder == null ? -1 : folder.IndexOf(current);
+            string place = i < 0 ? "" : i + 1 + " de " + folder.Count;
+            Text = Path.GetFileName(current) + (i < 0 ? "" : " (" + place + ")") + " - Vistazo";
+            back.Enabled = i > 0;
+            next.Enabled = i >= 0 && i < folder.Count - 1;
+            if (compact) time.Text = place;
+        }
+
+        // ---- Video ----
+        void TogglePlay()
+        {
+            if (!loaded) return;
+            if (engine.Paused)
+            {
+                if (zoom.On) { zoom.Reset(); PlaceImage(false); } // el zoom es para mirar en pausa
+                engine.Play(); // tras el final vuelve a empezar
+            }
+            else engine.Pause();
+            RefreshState();
+        }
+
+        /// <summary>Pausa y pasa al fotograma siguiente (1) o al anterior (-1).</summary>
+        void StepFrame(int direction)
+        {
+            if (!loaded || !engine.HasVideo) return;
+            engine.Step(direction);
+            RefreshState();
+            ShowPosition();
+        }
+
+        void SetSpeed(int i)
+        {
+            speed = Theme.Clamp(i, 0, Rates.Length - 1);
+            for (int k = 0; k < speeds.Length; k++) if (speeds[k].Selected != (k == speed)) speeds[k].Selected = k == speed;
+            if (engine != null) engine.Rate = Rates[speed];
+        }
+
+        void Jump(double seconds)
+        {
+            if (!loaded) return;
+            engine.Position = engine.Position + seconds;
+            ShowPosition();
+        }
+
+        void ShowPosition()
+        {
+            double d = engine.Duration;
+            if (!seek.Dragging) seek.Value = d > 0 ? Math.Min(1, engine.Position / d) : 0;
+            ShowTime();
+        }
+
+        void ToggleMute() { muted = !muted; ApplyVolume(); }
+        void ApplyVolume()
+        {
+            mute.Text = muted ? MuteIcon : SoundIcon;
+            level.Text = volume.Value.ToString();
+            if (engine == null) return;
+            engine.Volume = volume.Value / 100.0;
+            engine.Muted = muted;
+        }
+        /// <summary>Sube o baja al siguiente multiplo de 5.</summary>
+        void StepVolume(int direction)
+        {
+            int v = volume.Value;
+            volume.Value = Theme.Clamp((direction > 0 ? v / 5 + 1 : (v + 4) / 5 - 1) * 5, 1, 100);
+            muted = false;
+            ApplyVolume();
+        }
+
+        // ---- Zoom ----
+        /// <summary>Lo que ahora admite zoom: una foto o un video en pausa.</summary>
+        Control Zoomable
+        {
+            get { return view.Visible && !view.Empty ? view : loaded && video.Visible && engine.Paused ? (Control)video : null; }
+        }
+        Size ImageSize { get { return view.Visible ? view.Full : engine.VideoSize; } }
+
+        void PlaceImage(bool moving)
+        {
+            if (view.Visible) { if (!view.Empty) view.Place(zoom.Place(view.ClientSize, view.Full, false), moving); }
+            else if (loaded) engine.Show(video.ClientSize, zoom.Place(video.ClientSize, engine.VideoSize, true));
+            var cursor = zoom.On ? Cursors.SizeAll : Cursors.Default;
+            if (video.Cursor != cursor) video.Cursor = view.Cursor = cursor;
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            var c = Zoomable;
+            if (c == null || !c.Bounds.Contains(e.Location) || bar.Visible && bar.Bounds.Contains(e.Location)) return;
+            if (zoom.Wheel(new Point(e.X - c.Left, e.Y - c.Top), e.Delta / 120.0, c.ClientSize, ImageSize, c == video)) PlaceImage(true);
+        }
+
+        bool StartPan(MouseEventArgs e)
+        {
+            panning = zoom.On && Zoomable != null;
+            panned = false;
+            panFrom = e.Location;
+            return panning;
+        }
+        void Pan(MouseEventArgs e)
+        {
+            var c = Zoomable;
+            if (!panning || c == null) return;
+            int dx = e.X - panFrom.X, dy = e.Y - panFrom.Y;
+            if (dx == 0 && dy == 0 || !panned && Math.Abs(dx) + Math.Abs(dy) < S(4)) return; // un clic puede temblar un poco
+            panned = true;
+            panFrom = e.Location;
+            zoom.Drag(dx, dy, c.ClientSize, ImageSize, c == video);
+            PlaceImage(true);
+        }
+
+        // ---- Estado ----
+        void RefreshState()
+        {
+            bool playing = loaded && !engine.Paused;
+            play.Text = playing ? PauseIcon : PlayIcon;
+            KeepAwake(playing);
+            timer.Enabled = playing || fullscreen; // en pausa no se gasta nada
+            if (loaded) ShowTime();
+        }
+
+        void Tick()
+        {
+            if (loaded && bar.Visible && WindowState != FormWindowState.Minimized)
+                ShowPosition();
+            if (!fullscreen) return;
+            if (Cursor.Position != lastMouse) { lastMouse = Cursor.Position; lastMove = Environment.TickCount; ShowBar(true); }
+            else if (unchecked(Environment.TickCount - lastMove) > HideAfter && !seek.Dragging && !bar.ClientRectangle.Contains(bar.PointToClient(lastMouse)))
+                ShowBar(false);
+        }
+
+        void ShowTime()
+        {
+            double d = engine.Duration, t = seek.Dragging ? seek.Value * d : engine.Position;
+            time.Text = TimeText(t) + " / " + TimeText(d);
+        }
+        static string TimeText(double s)
+        {
+            var t = TimeSpan.FromSeconds(Math.Max(0, s));
+            return t.TotalHours >= 1 ? (int)t.TotalHours + t.ToString(@"\:mm\:ss") : (int)t.TotalMinutes + t.ToString(@"\:ss");
+        }
+
+        [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+        void KeepAwake(bool on)
+        {
+            if (on == awake) return;
+            awake = on;
+            SetThreadExecutionState(on ? 0x80000002 : 0x80000000); // que la pantalla no se apague durante el video
+        }
+
+        // ---- Pantalla completa ----
+        void ToggleFullscreen()
+        {
+            fullscreen = !fullscreen;
+            full.Text = fullscreen ? WindowIcon : FullIcon;
+            SuspendLayout();
+            if (fullscreen)
+            {
+                normalState = WindowState;
+                normalBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                var screen = Screen.FromControl(this).Bounds;
+                WindowState = FormWindowState.Normal; // maximizada no taparia la barra de tareas
+                FormBorderStyle = FormBorderStyle.None;
+                Bounds = screen;
+                lastMouse = Cursor.Position; lastMove = Environment.TickCount;
+            }
+            else
+            {
+                ShowBar(true);
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = normalBounds;
+                WindowState = normalState;
+            }
+            ResumeLayout(true);
+            RefreshState();
+        }
+
+        void ShowBar(bool on)
+        {
+            if (bar.Visible != on) bar.Visible = on;
+            HideCursor(!on);
+        }
+
+        void HideCursor(bool hide)
+        {
+            if (hide == cursorHidden) return;
+            cursorHidden = hide;
+            if (hide) Cursor.Hide(); else Cursor.Show();
+        }
+
+        // ---- Teclado ----
+        static readonly Keys[] VideoKeys = { Keys.Space, Keys.Up, Keys.Down, Keys.M, Keys.Add, Keys.Oemplus, Keys.Oemplus | Keys.Shift, Keys.Subtract, Keys.OemMinus,
+            Keys.Oemcomma, Keys.OemPeriod, Keys.Decimal };
+        protected override bool ProcessCmdKey(ref Message m, Keys k)
+        {
+            if (compact && Array.IndexOf(VideoKeys, k) >= 0) return true;
+            switch (k)
+            {
+                case Keys.Space: TogglePlay(); return true;
+                case Keys.Left: if (loaded) Jump(-5); else Go(-1); return true; // con fotos, pasar de una a otra
+                case Keys.Right: if (loaded) Jump(5); else Go(1); return true;
+                case Keys.PageUp: case Keys.Control | Keys.Left: Go(-1); return true;
+                case Keys.PageDown: case Keys.Control | Keys.Right: Go(1); return true;
+                case Keys.Up: StepVolume(1); return true;
+                case Keys.Down: StepVolume(-1); return true;
+                case Keys.Add: case Keys.Oemplus: case Keys.Oemplus | Keys.Shift: SetSpeed(speed + 1); return true;
+                case Keys.Subtract: case Keys.OemMinus: SetSpeed(speed - 1); return true;
+                case Keys.Oemcomma: StepFrame(-1); return true;
+                case Keys.OemPeriod: case Keys.Decimal: StepFrame(1); return true;
+                case Keys.M: ToggleMute(); return true;
+                case Keys.F: case Keys.F11: ToggleFullscreen(); return true;
+                case Keys.Escape: if (fullscreen) ToggleFullscreen(); return true;
+                case Keys.Control | Keys.O: Browse(); return true;
+            }
+            return base.ProcessCmdKey(ref m, k);
+        }
+    }
+}

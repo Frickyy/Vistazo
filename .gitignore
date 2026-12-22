@@ -1,0 +1,5 @@
+# Ajustes personales
+vistazo.ini
+# Se arman con compilar.ps1
+*.exe
+*.exe.config
