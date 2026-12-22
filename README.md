@@ -6,6 +6,8 @@ Reproductor de video y audio y visor de fotos liviano para Windows 10 y 11 de 64
 
 Bajá `Vistazo.zip` de la [última versión](https://github.com/Frickyy/Vistazo/releases/latest) y descomprimilo en una carpeta propia, por ejemplo `C:\Vistazo`. Como el programa no está firmado, la primera vez Windows puede mostrar un aviso: **Más información** → **Ejecutar de todas formas**.
 
+**¿Te sirve Vistazo?** Es gratis y sin publicidad. Si querés, podés apoyarlo en [Cafecito](https://cafecito.app/Fricky) o en [Ko-fi](https://ko-fi.com/Frickyy).
+
 ## Usar
 
 Con las flechas de la barra pasás al video, la foto o el audio de al lado en la misma carpeta. Si tenés la carpeta abierta en el Explorador, sigue ese orden; si no, va por nombre.
