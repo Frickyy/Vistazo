@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Vistazo
 {
@@ -67,6 +70,15 @@ namespace Vistazo
         public uint Mask;
     }
 
+    /// <summary>El archivo tiene esa pista, pero no se ha podido decodificar.</summary>
+    class NoDecoder : COMException
+    {
+        public readonly string Codec;
+        /// <summary>A Windows le falta el decodificador; si no, lo tiene pero no ha podido.</summary>
+        public static bool Missing(int hr) { return hr == unchecked((int)0xC00D5212) || hr == unchecked((int)0xC00D36B4); }
+        public NoDecoder(int hr, string codec) : base(codec, hr) { Codec = codec; }
+    }
+
     /// <summary>
     /// Lee y decodifica una pista. El video y el sonido usan lectores distintos, y asi cada uno avanza y salta
     /// en su hilo sin esperar al otro. Los tiempos van en unidades de 100 ns.
@@ -88,6 +100,8 @@ namespace Vistazo
         delegate int GetBlobFn(IntPtr self, ref Guid key, byte[] data, uint size, out uint used);
         delegate int SetIntFn(IntPtr self, ref Guid key, uint v);
         delegate int SetGuidFn(IntPtr self, ref Guid key, ref Guid v);
+        delegate int GetGuidFn(IntPtr self, ref Guid key, out Guid v);
+        delegate int NativeTypeFn(IntPtr self, uint stream, uint index, out IntPtr type);
         delegate int SetPtrFn(IntPtr self, ref Guid key, IntPtr v);
 
         static Guid Major = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f"), Sub = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5"),
@@ -99,10 +113,13 @@ namespace Vistazo
         readonly Slot<ReadFn> read = new Slot<ReadFn>(9);
         readonly IntPtr variant = Marshal.AllocHGlobal(24);
         IntPtr reader;
+        long shift;                  // de los tiempos de Windows a los del archivo
 
         public Format Format { get; private set; }
         public long Duration { get; private set; }
         public bool End { get; private set; }
+        /// <summary>Nombre del codec de la pista, o null si no se sabe.</summary>
+        public string Codec { get; private set; }
 
         public Reader(string path, bool video, IntPtr manager)
         {
@@ -112,11 +129,14 @@ namespace Vistazo
                 int hr = Open(path, video, manager, false);
                 // Hay codecs que no dan NV12 (MJPEG, AVI sin comprimir): se pide a Windows que lo convierta.
                 if (hr < 0 && video && hr != NoStream) { int second = Open(path, true, manager, true); if (second >= 0) hr = second; }
+                if (hr < 0 && Codec != null) throw new NoDecoder(hr, Codec);
                 Com.Check(hr);
                 ReadFormat();
                 Guid duration = new Guid("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
                 Clear();
                 if (new Slot<PropertyFn>(12).On(reader)(reader, Source, ref duration, variant) >= 0) Duration = Marshal.ReadInt64(variant, 8);
+                Mp4.Shift(path, video, out shift);
+                if (-shift >= Duration) shift = 0; // no tiene sentido: no quedaria nada
             }
             catch { Dispose(); throw; }
         }
@@ -125,7 +145,7 @@ namespace Vistazo
         {
             Com.Free(ref reader);
             IntPtr file, options, type = IntPtr.Zero;
-            Com.Check(Com.MFCreateFile(1, 0, 0, path, out file)); // solo lectura; vale cualquier nombre, tambien con # o %
+            Com.Check(Com.MFCreateFile(1, 0, 0, Folder.Reach(path), out file)); // solo lectura; vale cualquier nombre, tambien con # o %
             Com.Check(Com.MFCreateAttributes(out options, 3));
             try
             {
@@ -141,6 +161,7 @@ namespace Vistazo
                 select(reader, All, 0);
                 hr = select(reader, stream, 1);
                 if (hr < 0) return hr;
+                Codec = ReadCodec();
                 Com.Check(Com.MFCreateMediaType(out type));
                 SetGuid(type, Major, video ? VideoType : AudioType);
                 SetGuid(type, Sub, video ? Nv12 : Float);
@@ -154,6 +175,26 @@ namespace Vistazo
                 return hr;
             }
             finally { Com.Free(ref type); Com.Free(ref options); Com.Free(ref file); }
+        }
+
+        static readonly Dictionary<string, string> Codecs = new Dictionary<string, string>
+        {
+            { "HEVC", "HEVC (H.265)" }, { "HVC1", "HEVC (H.265)" }, { "HEVS", "HEVC (H.265)" }, { "H264", "H.264" }, { "AVC1", "H.264" }, { "AV01", "AV1" }, { "VP90", "VP9" }, { "VP80", "VP8" },
+            { "3f40f4f0", "H.264" }, { "e06d8026", "MPEG-2" }, { "e06d802c", "AC-3" }, { "a7fb87af", "E-AC-3" }, { "a2e58eb7", "DTS" }, { "eb27cec4", "TrueHD" }, { "8d2fd10b", "Vorbis" }
+        };
+        string ReadCodec()
+        {
+            IntPtr t;
+            if (new Slot<NativeTypeFn>(5).On(reader)(reader, stream, 0, out t) < 0) return null;
+            try
+            {
+                Guid key = Sub, v;
+                if (new Slot<GetGuidFn>(10).On(t)(t, ref key, out v) < 0) return null;
+                string start = v.ToString().Substring(0, 8), letters = Encoding.ASCII.GetString(v.ToByteArray(), 0, 4), name; // casi todos son cuatro letras
+                if (Codecs.TryGetValue(start, out name) || Codecs.TryGetValue(letters.ToUpperInvariant(), out name)) return name;
+                return Regex.IsMatch(letters, "^[A-Za-z0-9]{4}$") ? letters : "desconocido";
+            }
+            finally { Com.Free(ref t); }
         }
 
         void ReadFormat()
@@ -207,6 +248,7 @@ namespace Vistazo
                 uint actual, flags;
                 IntPtr sample;
                 Com.Check(read.On(reader)(reader, stream, 0, out actual, out flags, out time, out sample));
+                time += shift;
                 if ((flags & 0x20) != 0) ReadFormat(); // el video cambia de formato a mitad
                 if ((flags & 2) != 0) End = true;
                 if (sample != IntPtr.Zero || End) return sample;
@@ -220,20 +262,25 @@ namespace Vistazo
 
         public int ReadSound(ref float[] to, out long time)
         {
-            IntPtr sample = Read(out time), buffer = IntPtr.Zero;
-            if (sample == IntPtr.Zero) return 0;
-            try
+            while (true)
             {
-                Com.Check(whole.On(sample)(sample, out buffer));
-                IntPtr raw; uint max, length;
-                Com.Check(lockBuffer.On(buffer)(buffer, out raw, out max, out length));
-                int n = (int)length / 4;
-                if (to.Length < n) to = new float[n];
-                Marshal.Copy(raw, to, 0, n);
-                unlock.On(buffer)(buffer);
-                return n;
+                IntPtr sample = Read(out time), buffer = IntPtr.Zero;
+                if (sample == IntPtr.Zero) return 0;
+                try
+                {
+                    Com.Check(whole.On(sample)(sample, out buffer));
+                    IntPtr raw; uint max, length;
+                    Com.Check(lockBuffer.On(buffer)(buffer, out raw, out max, out length));
+                    int n = (int)length / 4, before = time >= 0 ? 0 : (int)Math.Min(n, Math.Round(-time * (double)Format.Hz / 10000000) * Format.Channels);
+                    n -= before; // lo de antes del comienzo no se oye
+                    if (to.Length < n) to = new float[n];
+                    Marshal.Copy(raw + before * 4, to, 0, n);
+                    unlock.On(buffer)(buffer);
+                    if (before > 0) time = 0;
+                    if (n > 0) return n;
+                }
+                finally { Com.Free(ref buffer); Marshal.Release(sample); }
             }
-            finally { Com.Free(ref buffer); Marshal.Release(sample); }
         }
 
         /// <summary>Salta al fotograma clave anterior a ese tiempo.</summary>
@@ -242,7 +289,9 @@ namespace Vistazo
             End = false;
             Clear();
             Marshal.WriteInt16(variant, 20); // VT_I8
-            Marshal.WriteInt64(variant, 8, Math.Max(0, time));
+            time = Math.Max(0, time - shift);
+            if (Duration > 0) time = Math.Min(Duration, time); // mas alla, Windows da un error; desde ahi ya se sigue leyendo
+            Marshal.WriteInt64(variant, 8, time);
             Guid none = Guid.Empty;
             Com.Check(new Slot<SeekFn>(8).On(reader)(reader, ref none, variant));
         }

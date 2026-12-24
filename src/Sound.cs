@@ -57,14 +57,18 @@ namespace Vistazo
                         Silence();
                         CloseDevice();
                         if (reader != null) { reader.Dispose(); reader = null; }
-                        try { reader = Open(s.Path); Restart(); }
-                        catch (Exception) { reader = null; } // sin audio, o en un formato que Windows no conoce
-                        engine.SoundOpened(opened, reader != null, reader == null ? 0 : reader.Duration);
+                        string unheard = null;
+                        try { reader = Open(s.Path, FirstFrame); Restart(); }
+                        catch (NoDecoder e) { reader = null; unheard = e.Codec; }
+                        catch (Exception) { reader = null; } // sin audio, o el archivo no se puede leer
+                        engine.SoundOpened(opened, reader != null, reader == null ? 0 : reader.Duration, unheard);
                         if (reader != null) OpenDevice();
                         continue;
                     }
                     if (reader == null) { wake.WaitOne(); continue; }
                     if (s.Jump != jump) { jump = s.Jump; Silence(); }
+                    if (!s.Run) Silence();
+                    if (!s.Run && reader is FfmpegSound && wake.WaitOne(250)) continue; // cada salto lanza un programa: mejor cuando se deja de tocar
                     if (!s.Run || s.Volume <= 0) { Silence(); Fill(s, 0.4 * Fast(s)); wake.WaitOne(s.Run && s.Alone ? 200 : -1); continue; }
                     Fill(s, 0.1 * Fast(s)); // lo justo para sonar ya
                     if (client == IntPtr.Zero && !OpenDevice()) { wake.WaitOne(500); continue; } // sin altavoces: el video sigue igual
@@ -84,23 +88,28 @@ namespace Vistazo
             if (reader != null) reader.Dispose();
         }
 
-        /// <summary>Los videos, siempre con Windows. Para un archivo de audio que no conozca se prueba con ffmpeg, si esta.</summary>
-        static ISoundSource Open(string path)
+        /// <summary>Con Windows y, si no conoce el formato, con ffmpeg, si esta.</summary>
+        /// <param name="picture">Cuando empieza la imagen, o -1 si no hay.</param>
+        static ISoundSource Open(string path, Func<long> picture)
         {
             bool alone = Folder.IsAudio(path);
-            string ffmpeg = null;
-            if (alone && Folder.IsForeign(path))
-            {
-                ffmpeg = Ffmpeg.Find();
-                if (ffmpeg == null) throw new NotSupportedException();
-                return new FfmpegSound(ffmpeg, path);
-            }
-            try { return new Reader(path, false, IntPtr.Zero); }
-            catch (Exception)
-            {
-                if (!alone || (ffmpeg = Ffmpeg.Find()) == null) throw;
-                return new FfmpegSound(ffmpeg, path);
-            }
+            string ffmpeg = null; // solo se busca si hace falta
+            if (!alone || !Folder.IsForeign(path))
+                try { return new Reader(path, false, IntPtr.Zero); }
+                catch (Exception e)
+                {
+                    if (!alone && !(e is NoDecoder)) throw; // un video sin sonido, por ejemplo
+                    if ((ffmpeg = Ffmpeg.Find()) == null) throw;
+                }
+            if ((ffmpeg = ffmpeg ?? Ffmpeg.Find()) == null) throw new NotSupportedException();
+            long unused, first = alone || Mp4.Shift(path, false, out unused) ? -1 : picture();
+            return new FfmpegSound(ffmpeg, path, !alone, first);
+        }
+        long FirstFrame()
+        {
+            long time;
+            while (!engine.FirstFrame(opened, out time)) wake.WaitOne(50);
+            return time;
         }
 
         // ---- Audio decodificado: un tramo seguido alrededor de la posicion ----
@@ -138,8 +147,14 @@ namespace Vistazo
             while (!reader.End && (first < 0 || first + count < need))
             {
                 long time;
-                int n = reader.ReadSound(ref piece, out time) / channels;
+                int n = reader.ReadSound(ref piece, out time) / reader.Format.Channels;
                 if (n == 0) break;
+                if (reader.Format.Channels != channels || reader.Format.Hz != hz) // cambia a mitad, como en la tele grabada
+                {
+                    Silence(); CloseDevice(); Restart();
+                    pos = Samples(s.At(Engine.Now)); need = pos + (long)(hz * ahead);
+                    target = 0; first = Samples(time); lowest = Math.Min(pos, first); // lo que faltaba del formato anterior se pierde: es menos de un segundo
+                }
                 long at = Samples(time);
                 if (first < 0)
                 {

@@ -33,9 +33,9 @@ Usa los decodificadores de Windows y la placa de video, así que no hay que inst
 | Mouse arriba a la derecha, en pantalla completa | Botones para minimizar, salir de pantalla completa y cerrar |
 | Ctrl + O | Abrir un video, una foto o un audio |
 
-Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC necesitan la extensión de Microsoft Store.
+Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC, AV1 y VP9 necesitan su extensión de Microsoft Store; si falta, Vistazo te dice cuál.
 
-De audio abre MP3, M4A, AAC, FLAC, WAV, WMA y AMR sin instalar nada. Para OGG, Opus, AIFF, AC3, DTS, APE, WavPack y otros usa Windows si puede o, si no, ffmpeg.
+De audio abre MP3, M4A, AAC, FLAC, WAV, WMA y AMR sin instalar nada. Para OGG, Opus, AIFF, AC3, DTS, APE, WavPack y otros usa Windows si puede o, si no, ffmpeg. Lo mismo con el sonido de un video: si está en AC3, DTS u otro formato que Windows no conoce y no tenés ffmpeg, el título de la ventana te avisa.
 
 ## Compilar
 

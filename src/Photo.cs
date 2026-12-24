@@ -28,7 +28,7 @@ namespace Vistazo
             {
                 // Windows necesita extensiones para estos formatos. Si esta ffmpeg, los convierte el.
                 string ext = Path.GetExtension(path).ToLowerInvariant(), ffmpeg = Ffmpeg.Find();
-                if (ffmpeg == null || !File.Exists(path) || Array.IndexOf(new[] { ".webp", ".avif", ".heic", ".heif", ".jxl" }, ext) < 0) throw;
+                if (ffmpeg == null || !File.Exists(Folder.Reach(path)) || Array.IndexOf(new[] { ".webp", ".avif", ".heic", ".heif", ".jxl" }, ext) < 0) throw;
                 Image image = LoadFfmpeg(ffmpeg, path, box);
                 if (image == null) throw;
                 full = image.Size;
@@ -39,7 +39,7 @@ namespace Vistazo
 
         static Image LoadFfmpeg(string ffmpeg, string path, Size box)
         {
-            var info = new ProcessStartInfo(ffmpeg, "-v quiet -nostdin -i \"" + path + "\" -frames:v 1 -vf \"scale='min(" + box.Width + ",iw)':'min(" + box.Height
+            var info = new ProcessStartInfo(ffmpeg, "-v quiet -nostdin -protocol_whitelist file -i \"" + path + "\" -frames:v 1 -vf \"scale='min(" + box.Width + ",iw)':'min(" + box.Height
                 + ",ih)':force_original_aspect_ratio=decrease\" -c:v png -compression_level 1 -f image2pipe -")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
             using (var p = Process.Start(info))
@@ -58,7 +58,7 @@ namespace Vistazo
             if (Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase))
             {
                 // La copia en memoria tiene que durar tanto como la imagen; el archivo queda libre.
-                var gif = Image.FromStream(new MemoryStream(File.ReadAllBytes(path)));
+                var gif = Image.FromStream(new MemoryStream(File.ReadAllBytes(Folder.Reach(path))));
                 if (ImageAnimator.CanAnimate(gif)) { full = gif.Size; return gif; }
                 gif.Dispose();
             }
@@ -70,7 +70,7 @@ namespace Vistazo
             var factory = (IWICImagingFactory)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("cacaf262-9370-4615-a13b-9f5539da4c0a")));
             try
             {
-                Check(factory.CreateDecoderFromFilename(path, IntPtr.Zero, 0x80000000, 0, out decoder)); // solo lectura
+                Check(factory.CreateDecoderFromFilename(Folder.Reach(path), IntPtr.Zero, 0x80000000, 0, out decoder)); // solo lectura
                 Check(decoder.GetFrame(0, out frame));
                 int turn = Orientation(frame);
                 uint w, h;

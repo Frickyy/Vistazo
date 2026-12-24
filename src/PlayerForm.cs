@@ -113,6 +113,7 @@ namespace Vistazo
         readonly SynchronizationContext ui = SynchronizationContext.Current;
         Folder folder;
         string current;          // archivo abierto
+        string unheard;          // codec del sonido de este video, si no se puede oir
         string wanted;           // foto que se quiere ver; null si es un video
         bool decoding;           // hay una foto leyendose
         bool compact;            // barra baja, sin controles de video
@@ -312,7 +313,7 @@ namespace Vistazo
         void OpenFile(string path)
         {
             loaded = false;
-            wanted = null;
+            wanted = unheard = null;
             panning = false;
             if (engine != null) engine.Pause(); // que no siga sonando mientras carga lo siguiente
             try
@@ -331,7 +332,9 @@ namespace Vistazo
             {
                 engine = new Engine(video.Handle, video.ClientSize, ui);
                 engine.Ready += OnReady;
-                engine.Failed += hr => { if (wanted == null) OnFailed(hr); };
+                engine.Failed += (hr, codec) => { if (wanted == null) OnFailed(hr, codec); };
+                engine.Unheard += codec => { if (wanted == null) { unheard = codec; ShowName(); } };
+                engine.Resized += delegate { if (loaded) PlaceImage(false); };
                 engine.Moved += delegate { if (loaded) ShowPosition(); };
                 engine.Ended += delegate { if (loaded) { seek.Value = 1; RefreshState(); } };
                 engine.Hidden = WindowState == FormWindowState.Minimized;
@@ -355,22 +358,38 @@ namespace Vistazo
             GC.Collect(); // soltar ya el decodificador del video anterior, que ocupa memoria de la grafica
         }
 
-        void OnFailed(int hr)
+        void OnFailed(int hr, string codec = null)
         {
             bool photo = current != null && Folder.IsPhoto(current);
             CloseEngine(); // si ha fallado la grafica hay que empezar de cero
             seek.Enabled = play.Enabled = false;
-            string why = hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003) ? "No encuentro ese archivo"
-                : hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020) ? "Otro programa está usando ese archivo o no tienes permiso para leerlo"
-                : photo ? "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store."
-                : current != null && Folder.IsAudio(current) ? Ffmpeg.Find() != null ? "No se puede reproducir este audio. Puede que el archivo esté dañado."
-                    : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg."
-                : "Windows no puede reproducir este vídeo.\nSi es HEVC (H.265), hace falta la extensión de vídeo HEVC de Microsoft Store.";
+            unheard = null;
+            string why = Why(hr, codec, photo);
             hint.Text = why + "\n\nHaz clic para abrir otro";
             time.Text = "0:00 / 0:00";
             Switch(hint, photo);
             ShowName();
             RefreshState();
+        }
+
+        string Why(int hr, string codec, bool photo)
+        {
+            if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003)) return "No encuentro ese archivo";
+            if (hr == unchecked((int)0x800700CE)) return "La ruta de ese archivo es demasiado larga.\nMuévelo a una carpeta con menos niveles.";
+            try
+            {
+                if (Directory.Exists(Folder.Reach(current))) return "Eso es una carpeta.\nAbre uno de los archivos que tiene dentro.";
+                if (new FileInfo(Folder.Reach(current)).Length == 0) return "Ese archivo está vacío: ocupa 0 bytes.";
+            }
+            catch (Exception) { } // si no se puede ni mirar, ya lo dice el error
+            if (hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020)) return "Otro programa está usando ese archivo o no tienes permiso para leerlo";
+            if (photo) return "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store.";
+            if (current != null && Folder.IsAudio(current)) return Ffmpeg.Find() != null ? "No se puede reproducir este audio. Puede que el archivo esté dañado."
+                : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg.";
+            if ((hr & 0x7FFF0000) == 0x087A0000) return "Ha fallado la tarjeta gráfica o su controlador.\nVuelve a abrir el archivo; si se repite, actualiza el controlador.";
+            if (codec == null) return "Windows no conoce este tipo de vídeo, o el archivo está dañado o incompleto.";
+            return NoDecoder.Missing(hr) ? "Este vídeo está en " + codec + " y a Windows le falta ese decodificador.\nSuele estar en Microsoft Store, como extensión de vídeo."
+                : "Windows no puede decodificar este vídeo (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.";
         }
 
         /// <summary>Deja a la vista solo el video, la foto, el audio o el aviso, con la barra que le toca.</summary>
@@ -458,7 +477,8 @@ namespace Vistazo
         {
             int i = folder == null ? -1 : folder.IndexOf(current);
             string place = i < 0 ? "" : i + 1 + " de " + folder.Count;
-            Text = Path.GetFileName(current) + (i < 0 ? "" : " (" + place + ")") + " - Vistazo";
+            Text = Path.GetFileName(current) + (i < 0 ? "" : " (" + place + ")")
+                + (unheard == null ? "" : " - sin sonido: el audio " + unheard + (Ffmpeg.Find() == null ? " necesita ffmpeg" : " no se puede leer")) + " - Vistazo";
             back.Enabled = i > 0;
             next.Enabled = i >= 0 && i < folder.Count - 1;
             if (compact) time.Text = place;

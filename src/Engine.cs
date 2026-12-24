@@ -17,8 +17,10 @@ namespace Vistazo
     class Engine : IDisposable
     {
         /// <summary>Moved: la posicion ha cambiado estando en pausa.</summary>
-        public event Action Ready, Ended, Moved;
-        public event Action<int> Failed; // HRESULT
+        /// <summary>Resized: el video cambia de tamaño a mitad.</summary>
+        public event Action Ready, Ended, Moved, Resized;
+        public event Action<int, string> Failed; // HRESULT, y el codec si es lo que ha fallado
+        public event Action<string> Unheard;     // tiene sonido, pero en este codec, que no se puede leer
 
         const int Behind = 3;                        // fotogramas ya vistos que se guardan durante la reproduccion
         const long AheadMemory = 50 << 20;           // memoria de la grafica para los fotogramas por venir
@@ -37,7 +39,7 @@ namespace Vistazo
         int version;                                 // cambia con cada archivo
         bool quit, opening, loaded, hasVideo, hasAudio, noVideo, soundKnown;
         bool playing, waiting, starved, ended;       // waiting: el reloj espera a que llegue un fotograma
-        long duration, clock, stamp;
+        long duration, clock, stamp, firstFrame;
         double rate = 1;
         float volume = 1;
         bool muted, hidden;                          // hidden: minimizado, solo hace falta el sonido
@@ -366,7 +368,7 @@ namespace Vistazo
             if (reader != null) { reader.Dispose(); reader = null; }
             if (Folder.IsAudio(file))
             {
-                new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(); // si no se puede leer, que se sepa por que
+                new FileStream(Folder.Reach(file), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete).Dispose(); // si no se puede leer, que se sepa por que
                 lock (sync) if (v == version) { noVideo = true; OnlySound(); }
                 return;
             }
@@ -377,7 +379,9 @@ namespace Vistazo
                 lock (sync) if (v == version) { noVideo = true; OnlySound(); }
                 return;
             }
-            Frame f = Read();
+            Frame f;
+            try { f = Read(); }
+            catch (COMException e) { throw new NoDecoder(e.ErrorCode, reader.Codec); } // Windows decia que podia
             lock (sync)
             {
                 if (v != version || quit) { if (f != null) f.Free(); return; }
@@ -388,20 +392,33 @@ namespace Vistazo
                 current = f;
                 aligned = start = true; end = false;
                 hasVideo = loaded = true; waiting = false; dirty = true; jump++;
+                firstFrame = f.Time;
                 SetClock(f.Time);
                 Post(delegate { if (Ready != null) Ready(); });
             }
             Wake();
         }
 
+        /// <summary>Cuando empieza la imagen. Devuelve false mientras no se sabe; -1 si no hay o ya se ha abierto otro archivo.</summary>
+        public bool FirstFrame(int v, out long time)
+        {
+            lock (sync)
+            {
+                bool gone = quit || v != version || noVideo || !playing && !loaded;
+                time = gone ? -1 : firstFrame;
+                return gone || loaded;
+            }
+        }
+
         /// <summary>El hilo del sonido avisa de si el archivo tiene audio.</summary>
-        public void SoundOpened(int v, bool ok, long length)
+        public void SoundOpened(int v, bool ok, long length, string unheard)
         {
             lock (sync)
             {
                 if (v != version) return;
                 soundKnown = true; hasAudio = ok;
                 if (ok) duration = Math.Max(duration, length);
+                if (unheard != null) Post(delegate { if (Unheard != null) Unheard(unheard); });
                 OnlySound();
             }
         }
@@ -429,20 +446,29 @@ namespace Vistazo
         /// <summary>El siguiente fotograma del lector, ya copiado, o null al final.</summary>
         Frame Read()
         {
-            long time;
-            IntPtr sample = reader.Read(out time);
-            if (sample == IntPtr.Zero) return null;
-            try
+            while (true)
             {
-                var f = canvas.Keep(sample, reader.Format, Reuse());
-                long length;
-                if (getDuration.On(sample)(sample, out length) < 0 || length <= 0) length = reader.Format.FrameTime;
-                f.Time = time; f.End = time + length;
-                return f;
+                long time, length;
+                IntPtr sample = reader.Read(out time);
+                if (sample == IntPtr.Zero) return null;
+                try
+                {
+                    if (getDuration.On(sample)(sample, out length) < 0 || length <= 0) length = reader.Format.FrameTime;
+                    if (time + length <= 0) continue; // un clip cortado trae fotogramas de antes, que no se ven
+                    var f = canvas.Keep(sample, reader.Format, Reuse());
+                    f.Time = time; f.End = time + length;
+                    if (reader.Format != format)
+                        lock (sync)
+                            if (loaded && hasVideo) { format = reader.Format; Post(delegate { if (Resized != null) Resized(); }); }
+                    return f;
+                }
+                finally { Marshal.Release(sample); }
             }
-            finally { Marshal.Release(sample); }
         }
         readonly Slot<OutLongFn> getDuration = new Slot<OutLongFn>(37);
+
+        /// <summary>En algunos archivos, como los .ts, Windows cae despues de donde se le pide: se vuelve a probar desde mas atras.</summary>
+        const long Farther = 20000000;
 
         void ReadNext(bool align)
         {
@@ -452,8 +478,15 @@ namespace Vistazo
                 lock (sync) after = cache[cache.Count - 1].Time;
                 reader.Seek(after);
             }
-            Frame f;
-            while ((f = Read()) != null && f.Time <= after)
+            Frame f = Read();
+            for (long from = after, back = Farther; align && from > 0 && (f == null || f.Time > after); back *= 4)
+            {
+                if (f != null) lock (sync) spare.Push(f);
+                if (Interrupted) return;
+                reader.Seek(from = Math.Max(0, from - back));
+                f = Read();
+            }
+            for (; f != null && f.Time <= after; f = Read())
             {
                 lock (sync) spare.Push(f);
                 if (Interrupted) return;
@@ -489,11 +522,11 @@ namespace Vistazo
                 aligned = true; end = start = false;
             }
             // Si alli ya no queda imagen (el sonido puede durar mas), se busca el ultimo fotograma desde mas atras.
-            for (long from = target, back = 20000000; ; back *= 4)
+            for (long from = target, back = Farther; ; back *= 4)
             {
                 reader.Seek(from);
                 lock (sync) end = false;
-                bool found = false;
+                bool found = false, late = false;
                 while (!found)
                 {
                     if (Interrupted) return; // ya se quiere ir a otro sitio
@@ -501,12 +534,13 @@ namespace Vistazo
                     lock (sync)
                     {
                         if (f == null) { end = true; break; }
+                        if (cache.Count == 0 && f.Time > target && from > 0) { spare.Push(f); late = true; break; }
                         cache.Add(f);
                         found = f.End > (waiting ? target : Math.Max(target, Clock));
                         for (int max = waiting ? MaxBehind : Math.Max(MaxBehind, Ahead); !found && cache.Count > max;) { spare.Push(cache[0]); cache.RemoveAt(0); }
                     }
                 }
-                if (cache.Count > 0 || from == 0) break;
+                if (!late && (cache.Count > 0 || from == 0)) break;
                 from = Math.Max(0, target - back);
             }
             lock (sync)
@@ -532,15 +566,20 @@ namespace Vistazo
             int want;
             lock (sync) { first = cache[0]; aligned = end = false; want = MaxBehind * 2 / 3; }
             long from = Math.Max(0, first.Time - want * reader.Format.FrameTime);
-            reader.Seek(from);
             var found = new List<Frame>();
             Frame f;
             bool stop = false, dropped = false;
-            while (!(stop = Interrupted) && (f = Read()) != null)
+            for (long back = Farther; ; back *= 4)
             {
-                if (f.Time >= first.Time) { lock (sync) spare.Push(f); break; }
-                found.Add(f);
-                if (found.Count > want) { lock (sync) spare.Push(found[0]); found.RemoveAt(0); dropped = true; }
+                reader.Seek(from);
+                while (!(stop = Interrupted) && (f = Read()) != null)
+                {
+                    if (f.Time >= first.Time) { lock (sync) spare.Push(f); break; }
+                    found.Add(f);
+                    if (found.Count > want) { lock (sync) spare.Push(found[0]); found.RemoveAt(0); dropped = true; }
+                }
+                if (stop || found.Count > 0 || from == 0) break;
+                from = Math.Max(0, from - back);
             }
             lock (sync)
             {
@@ -639,11 +678,12 @@ namespace Vistazo
         void Fail(Exception e)
         {
             int hr = Marshal.GetHRForException(e);
+            string codec = e is NoDecoder ? ((NoDecoder)e).Codec : null;
             lock (sync)
             {
                 if (opening) return; // era del archivo anterior
                 loaded = playing = false;
-                Post(delegate { if (Failed != null) Failed(hr); });
+                Post(delegate { if (Failed != null) Failed(hr, codec); });
             }
         }
         /// <summary>Con el estado protegido, para que el aviso quede unido al archivo del que habla.</summary>
