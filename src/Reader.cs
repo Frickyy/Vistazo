@@ -59,6 +59,7 @@ namespace Vistazo
     {
         // ---- Video ----
         public Size Coded;           // con el relleno del codec: 1920x1088
+        public bool Deep;            // 10 bits por color, si los fotogramas llegan por la memoria normal
         public Rectangle Picture;    // lo que se ve: 1920x1080
         public Size Display;         // ya girado y con pixeles cuadrados
         public int Turn;             // 0 a 3 cuartos de vuelta hacia la derecha
@@ -83,7 +84,7 @@ namespace Vistazo
     /// Lee y decodifica una pista. El video y el sonido usan lectores distintos, y asi cada uno avanza y salta
     /// en su hilo sin esperar al otro. Los tiempos van en unidades de 100 ns.
     /// </summary>
-    class Reader : ISoundSource
+    class Reader : ISoundSource, IVideoSource
     {
         public const int NoStream = unchecked((int)0xC00D36B3);
         const uint All = 0xFFFFFFFE, FirstVideo = 0xFFFFFFFC, FirstAudio = 0xFFFFFFFD, Source = 0xFFFFFFFF;

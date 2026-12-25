@@ -388,7 +388,8 @@ namespace Vistazo
                 : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg.";
             if ((hr & 0x7FFF0000) == 0x087A0000) return "Ha fallado la tarjeta gráfica o su controlador.\nVuelve a abrir el archivo; si se repite, actualiza el controlador.";
             if (codec == null) return "Windows no conoce este tipo de vídeo, o el archivo está dañado o incompleto.";
-            return NoDecoder.Missing(hr) ? "Este vídeo está en " + codec + " y a Windows le falta ese decodificador.\nSuele estar en Microsoft Store, como extensión de vídeo."
+            if (NoDecoder.Missing(hr) && Ffmpeg.Find() != null) return "Este vídeo está en " + codec + ", y ni Windows ni ffmpeg pueden con él.\nPuede estar dañado, o el ffmpeg instalado ser anterior a la versión 6.1.";
+            return NoDecoder.Missing(hr) ? "Este vídeo está en " + codec + " y a Windows le falta ese decodificador.\nSe resuelve instalando ffmpeg o la extensión de vídeo de Microsoft Store."
                 : "Windows no puede decodificar este vídeo (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.";
         }
 
