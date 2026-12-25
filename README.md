@@ -4,7 +4,9 @@ Reproductor de video y audio y visor de fotos liviano para Windows 10 y 11 de 64
 
 ## Instalar
 
-Bajá `Vistazo.zip` de la [última versión](https://github.com/Frickyy/Vistazo/releases/latest) y descomprimilo en una carpeta propia, por ejemplo `C:\Vistazo`. Como el programa no está firmado, la primera vez Windows puede mostrar un aviso: **Más información** → **Ejecutar de todas formas**.
+Bajá [Vistazo-Instalador.exe](https://github.com/Frickyy/Vistazo/releases/latest/download/Vistazo-Instalador.exe) y abrilo. No pide permisos de administrador. Si Windows muestra un aviso azul, es porque no está firmado: **Más información → Ejecutar de todas formas**. Ese mismo instalador también trae [Clipeo](https://github.com/Frickyy/Clipeo) y [Cortazo](https://github.com/Frickyy/Cortazo), por si los querés, y si ya tenés alguno en una versión anterior te ofrece actualizarlo. Después cada uno aparece en Inicio y se desinstala por separado desde **Configuración → Aplicaciones**. Al actualizar conserva tus ajustes.
+
+Si preferís no instalarlo, bajá `Vistazo.zip` de la [última versión](https://github.com/Frickyy/Vistazo/releases/latest) y descomprimilo en una carpeta propia, por ejemplo `C:\Vistazo`. Como el programa no está firmado, la primera vez Windows puede mostrar un aviso: **Más información** → **Ejecutar de todas formas**.
 
 **¿Te sirve Vistazo?** Es gratis y sin publicidad. Si querés, podés apoyarlo en [Cafecito](https://cafecito.app/Fricky) o en [Ko-fi](https://ko-fi.com/Frickyy).
 
@@ -45,6 +47,8 @@ Usa el compilador que ya trae Windows. Con Vistazo cerrado:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\compilar.ps1
 ```
+
+El instalador se arma desde el [repositorio de Clipeo](https://github.com/Frickyy/Clipeo/tree/main/instalador).
 
 ## Licencia
 
