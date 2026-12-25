@@ -34,7 +34,7 @@ Usa los decodificadores de Windows y la placa de video, así que no hay que inst
 | Supr | Mandar el archivo a la papelera y pasar al siguiente |
 | Ctrl + O | Abrir un video, una foto o un audio |
 
-Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC, AV1 y VP9 necesitan su extensión de Microsoft Store o ffmpeg 6.1 o más nuevo; si no está ninguno, Vistazo te lo dice. Con la extensión van como cualquier otro. Con ffmpeg se ven igual, pero gastan bastante más, tardan un poco en abrir y en saltar, y el archivo no se puede borrar ni renombrar mientras está abierto.
+Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC, AV1 y VP9 necesitan su extensión de Microsoft Store o ffmpeg 6.1 o más nuevo; si no está ninguno, Vistazo te lo dice. Con la extensión van como cualquier otro. Con ffmpeg se ven igual, pero gastan bastante más, tardan un poco en abrir y en saltar, y el archivo no se puede renombrar ni borrar desde otro programa mientras está abierto (Supr sí funciona).
 
 De audio abre MP3, M4A, AAC, FLAC, WAV, WMA y AMR sin instalar nada. Para OGG, Opus, AIFF, AC3, DTS, APE, WavPack y otros usa Windows si puede o, si no, ffmpeg. Lo mismo con el sonido de un video: si está en AC3, DTS u otro formato que Windows no conoce y no tenés ffmpeg, el título de la ventana te avisa.
 

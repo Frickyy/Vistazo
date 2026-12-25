@@ -504,18 +504,34 @@ namespace Vistazo
             string path = current, beside = null;
             try { if (folder != null) beside = folder.Beside(path, 1) ?? folder.Beside(path, -1); } catch (Exception) { }
             if (loaded) { engine.Pause(); RefreshState(); }
-            if (!Trash.Send(Handle, path)) return; // Windows ya ha dicho por que, o se ha cancelado
+            bool closed = engine != null && engine.HoldsFile;
+            if (closed)
+            {
+                CloseEngine();
+                for (int i = 0; i < 50 && !Free(path); i++) Thread.Sleep(20); // ffmpeg tarda un instante en terminar
+            }
+            if (!Trash.Send(Handle, path)) // Windows ya ha dicho por que, o se ha cancelado
+            {
+                if (closed) OpenFile(path);
+                return;
+            }
             try { if (folder != null) folder.Read(); } catch (Exception) { folder = null; }
             if (beside != null) { OpenFile(beside); return; }
             CloseEngine();
             wanted = current = null;
             folder = null;
             seek.Enabled = play.Enabled = back.Enabled = next.Enabled = false;
-            hint.Text = "No quedan más archivos en esta carpeta.\n\nHaz clic para abrir otro";
+            hint.Text = "No quedan más archivos en esta carpeta.\n\nHacé clic para abrir otro";
             time.Text = "0:00 / 0:00";
             Switch(hint, false);
             Text = "Vistazo";
             RefreshState();
+        }
+
+        static bool Free(string path)
+        {
+            try { using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) return true; }
+            catch (Exception) { return false; }
         }
 
         /// <summary>Nombre y lugar en la carpeta, y si quedan archivos a cada lado.</summary>

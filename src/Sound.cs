@@ -38,6 +38,7 @@ namespace Vistazo
         public void Join() { wake.Set(); thread.Join(3000); }
 
         ISoundSource reader;
+        public bool UsesFfmpeg { get { return reader is FfmpegSound; } }
         int channels, hz, opened;
 
         void Run()

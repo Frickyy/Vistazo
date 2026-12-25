@@ -710,6 +710,9 @@ namespace Vistazo
             ui.Post(delegate { if (!quit && v == version) a(); }, null);
         }
 
+        /// <summary>Hay un ffmpeg con el archivo abierto: mientras siga, Windows no deja borrarlo.</summary>
+        public bool HoldsFile { get { return reader is FfmpegVideo || sound.UsesFfmpeg; } }
+
         public void Dispose()
         {
             lock (sync) quit = true;
