@@ -497,6 +497,27 @@ namespace Vistazo
             if (path != null) OpenFile(path); else ShowName();
         }
 
+        /// <summary>Manda el archivo a la papelera y abre el siguiente; si era el ultimo, el anterior.</summary>
+        void Recycle()
+        {
+            if (current == null || !File.Exists(current)) return;
+            string path = current, beside = null;
+            try { if (folder != null) beside = folder.Beside(path, 1) ?? folder.Beside(path, -1); } catch (Exception) { }
+            if (loaded) { engine.Pause(); RefreshState(); }
+            if (!Trash.Send(Handle, path)) return; // Windows ya ha dicho por que, o se ha cancelado
+            try { if (folder != null) folder.Read(); } catch (Exception) { folder = null; }
+            if (beside != null) { OpenFile(beside); return; }
+            CloseEngine();
+            wanted = current = null;
+            folder = null;
+            seek.Enabled = play.Enabled = back.Enabled = next.Enabled = false;
+            hint.Text = "No quedan más archivos en esta carpeta.\n\nHaz clic para abrir otro";
+            time.Text = "0:00 / 0:00";
+            Switch(hint, false);
+            Text = "Vistazo";
+            RefreshState();
+        }
+
         /// <summary>Nombre y lugar en la carpeta, y si quedan archivos a cada lado.</summary>
         void ShowName()
         {
@@ -732,6 +753,7 @@ namespace Vistazo
                 case Keys.F: case Keys.F11: ToggleFullscreen(); return true;
                 case Keys.Escape: if (fullscreen) ToggleFullscreen(); return true;
                 case Keys.Control | Keys.O: Browse(); return true;
+                case Keys.Delete: if (((long)m.LParam & 0x40000000) == 0) Recycle(); return true; // con la tecla apretada, uno solo
             }
             return base.ProcessCmdKey(ref m, k);
         }

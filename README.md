@@ -31,6 +31,7 @@ Usa los decodificadores de Windows y la placa de video, así que no hay que inst
 | M | Silenciar |
 | F o doble clic | Pantalla completa (Esc para salir) |
 | Mouse arriba a la derecha, en pantalla completa | Botones para minimizar, salir de pantalla completa y cerrar |
+| Supr | Mandar el archivo a la papelera y pasar al siguiente |
 | Ctrl + O | Abrir un video, una foto o un audio |
 
 Abre fotos JPG, PNG, GIF (también animados), BMP y TIFF. Para WebP, AVIF, HEIC y JPEG XL usa la extensión de Windows si está o, si no, [ffmpeg](https://ffmpeg.org). Los videos HEVC, AV1 y VP9 necesitan su extensión de Microsoft Store o ffmpeg 6.1 o más nuevo; si no está ninguno, Vistazo te lo dice. Con la extensión van como cualquier otro. Con ffmpeg se ven igual, pero gastan bastante más, tardan un poco en abrir y en saltar, y el archivo no se puede borrar ni renombrar mientras está abierto.

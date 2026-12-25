@@ -86,7 +86,8 @@ namespace Vistazo
             return i >= 0 && i < files.Count ? files[i] : null;
         }
 
-        void Read()
+        /// <summary>Vuelve a mirar la carpeta, en el mismo orden.</summary>
+        public void Read()
         {
             var list = new List<FileInfo>();
             var when = Directory.GetLastWriteTimeUtc(Reach(Dir));
