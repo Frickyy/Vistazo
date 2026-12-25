@@ -83,7 +83,7 @@ namespace Vistazo
         readonly Label hint = new Label
         {
             ForeColor = Theme.Dim, BackColor = Color.Black, Font = Theme.Big, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
-            Cursor = Cursors.Hand, Text = "Arrastra un vídeo, una foto o un audio aquí, o haz clic para abrir"
+            Cursor = Cursors.Hand, Text = "Arrastrá un video, una foto o un audio aquí, o hacé clic para abrir"
         };
         readonly SongView song = new SongView { Visible = false };
         /// <summary>Los botones de la ventana, que a pantalla completa salen al llevar el raton a su esquina.</summary>
@@ -159,7 +159,7 @@ namespace Vistazo
             tips.SetToolTip(minimize, "Minimizar");
             tips.SetToolTip(restore, "Salir de pantalla completa (Esc)");
             tips.SetToolTip(close, "Cerrar");
-            tips.SetToolTip(open, "Abrir un vídeo, una foto o un audio (Ctrl + O)");
+            tips.SetToolTip(open, "Abrir un video, una foto o un audio (Ctrl + O)");
             tips.SetToolTip(back, "Archivo anterior de la carpeta (Re Pág)");
             tips.SetToolTip(next, "Archivo siguiente de la carpeta (Av Pág)");
 
@@ -307,8 +307,8 @@ namespace Vistazo
             string videos = "*" + string.Join(";*", Folder.Videos), photos = "*" + string.Join(";*", Folder.Photos), audios = "*" + string.Join(";*", Folder.Audios);
             using (var d = new OpenFileDialog // Windows recuerda la ultima carpeta usada
             {
-                Title = "Abrir vídeo, foto o audio",
-                Filter = "Vídeos, fotos y audio|" + videos + ";" + photos + ";" + audios + "|Vídeos|" + videos + "|Fotos|" + photos + "|Audio|" + audios + "|Todos los archivos|*.*"
+                Title = "Abrir video, foto o audio",
+                Filter = "Videos, fotos y audio|" + videos + ";" + photos + ";" + audios + "|Videos|" + videos + "|Fotos|" + photos + "|Audio|" + audios + "|Todos los archivos|*.*"
             })
             {
                 if (d.ShowDialog(this) == DialogResult.OK) OpenFile(d.FileName);
@@ -372,7 +372,7 @@ namespace Vistazo
             unheard = null;
             unfinished.Enabled = current != null && Folder.BeingWritten(current);
             string why = unfinished.Enabled ? "Este archivo todavía se está guardando.\nSe abrirá solo cuando termine." : Why(hr, codec, photo);
-            hint.Text = why + "\n\nHaz clic para abrir otro";
+            hint.Text = why + "\n\nHacé clic para abrir otro";
             time.Text = "0:00 / 0:00";
             Switch(hint, photo);
             ShowName();
@@ -382,22 +382,22 @@ namespace Vistazo
         string Why(int hr, string codec, bool photo)
         {
             if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003)) return "No encuentro ese archivo";
-            if (hr == unchecked((int)0x800700CE)) return "La ruta de ese archivo es demasiado larga.\nMuévelo a una carpeta con menos niveles.";
+            if (hr == unchecked((int)0x800700CE)) return "La ruta de ese archivo es demasiado larga.\nMovelo a una carpeta con menos niveles.";
             try
             {
-                if (Directory.Exists(Folder.Reach(current))) return "Eso es una carpeta.\nAbre uno de los archivos que tiene dentro.";
+                if (Directory.Exists(Folder.Reach(current))) return "Eso es una carpeta.\nAbrí uno de los archivos que tiene dentro.";
                 if (new FileInfo(Folder.Reach(current)).Length == 0) return "Ese archivo está vacío: ocupa 0 bytes.";
             }
             catch (Exception) { } // si no se puede ni mirar, ya lo dice el error
-            if (hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020)) return "Otro programa está usando ese archivo o no tienes permiso para leerlo";
+            if (hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020)) return "Otro programa está usando ese archivo o no tenés permiso para leerlo";
             if (photo) return "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store.";
             if (current != null && Folder.IsAudio(current)) return Ffmpeg.Find() != null ? "No se puede reproducir este audio. Puede que el archivo esté dañado."
                 : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg.";
-            if ((hr & 0x7FFF0000) == 0x087A0000) return "Ha fallado la tarjeta gráfica o su controlador.\nVuelve a abrir el archivo; si se repite, actualiza el controlador.";
-            if (codec == null) return "Windows no conoce este tipo de vídeo, o el archivo está dañado o incompleto.";
-            if (NoDecoder.Missing(hr) && Ffmpeg.Find() != null) return "Este vídeo está en " + codec + ", y ni Windows ni ffmpeg pueden con él.\nPuede estar dañado, o el ffmpeg instalado ser anterior a la versión 6.1.";
-            return NoDecoder.Missing(hr) ? "Este vídeo está en " + codec + " y a Windows le falta ese decodificador.\nSe resuelve instalando ffmpeg o la extensión de vídeo de Microsoft Store."
-                : "Windows no puede decodificar este vídeo (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.";
+            if ((hr & 0x7FFF0000) == 0x087A0000) return "Falló la tarjeta gráfica o su controlador.\nVolvé a abrir el archivo; si se repite, actualizá el controlador.";
+            if (codec == null) return "Windows no conoce este tipo de video, o el archivo está dañado o incompleto.";
+            if (NoDecoder.Missing(hr) && Ffmpeg.Find() != null) return "Este video está en " + codec + ", y ni Windows ni ffmpeg pueden con él.\nPuede estar dañado, o el ffmpeg instalado ser anterior a la versión 6.1.";
+            return NoDecoder.Missing(hr) ? "Este video está en " + codec + " y a Windows le falta ese decodificador.\nSe resuelve instalando ffmpeg o la extensión de video de Microsoft Store."
+                : "Windows no puede decodificar este video (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.";
         }
 
         /// <summary>Deja a la vista solo el video, la foto, el audio o el aviso, con la barra que le toca.</summary>
