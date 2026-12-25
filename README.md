@@ -44,3 +44,7 @@ Usa el compilador que ya trae Windows. Con Vistazo cerrado:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\compilar.ps1
 ```
+
+## Licencia
+
+El código de Vistazo es libre, con licencia [MIT](LICENSE).
