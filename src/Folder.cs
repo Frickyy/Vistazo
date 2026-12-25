@@ -9,7 +9,7 @@ namespace Vistazo
     /// <summary>Las fotos, los videos y el audio de una carpeta, en el mismo orden en que los muestra el Explorador.</summary>
     class Folder
     {
-        public static readonly string[] Videos = { ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".ts", ".3gp" };
+        public static readonly string[] Videos = { ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpg", ".mpeg", ".ts", ".mts", ".m2ts", ".3gp" };
         public static readonly string[] Photos = { ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl" };
 
         public static readonly string[] Audios = { ".mp3", ".m4a", ".m4b", ".m4r", ".aac", ".flac", ".wav", ".wma", ".ogg", ".oga", ".opus", ".aif", ".aiff", ".aifc",
@@ -21,6 +21,25 @@ namespace Vistazo
         public static bool IsForeign(string path) { return Has(Foreign, path); }
         public static bool IsPhoto(string path) { return Has(Photos, path); }
         static bool Has(string[] list, string path) { return Array.IndexOf(list, Path.GetExtension(path).ToLowerInvariant()) >= 0; }
+
+        /// <summary>Windows solo abre rutas de mas de 260 caracteres si se le piden con este prefijo.</summary>
+        public static string Reach(string path)
+        {
+            if (path.Length < 240 || path.StartsWith(@"\\?\")) return path;
+            return path.StartsWith(@"\\") ? @"\\?\UNC" + path.Substring(1) : @"\\?\" + path;
+        }
+
+        /// <summary>Otro programa lo esta escribiendo: un clip que se guarda, o una descarga.</summary>
+        public static bool BeingWritten(string path)
+        {
+            if (CanRead(path, FileShare.Read | FileShare.Delete)) return false;
+            return CanRead(path, FileShare.ReadWrite | FileShare.Delete); // si tampoco asi, no es que lo escriban: no hay permiso o no esta
+        }
+        static bool CanRead(string path, FileShare share)
+        {
+            try { using (new FileStream(Reach(path), FileMode.Open, FileAccess.Read, share)) return true; }
+            catch (Exception) { return false; }
+        }
 
         public readonly string Dir;
         readonly string column;
@@ -41,11 +60,21 @@ namespace Vistazo
         public int Count { get { return files.Count; } }
         public int IndexOf(string path) { return files.FindIndex(f => f.Equals(path, StringComparison.OrdinalIgnoreCase)); }
 
+        /// <summary>Vuelve a leer la carpeta si ha cambiado, por ejemplo porque hay un clip nuevo. Si el archivo que falta
+        /// es el que se esta viendo no toca nada: Beside necesita saber que lugar ocupaba.</summary>
+        public void Refresh(string path)
+        {
+            if (Directory.GetLastWriteTimeUtc(Reach(Dir)) == stamp) return;
+            var old = files; var when = stamp;
+            Read();
+            if (IndexOf(path) < 0) { files = old; stamp = when; }
+        }
+
         /// <summary>El archivo que esta a tantos pasos de otro, o null si no hay mas por ese lado.</summary>
         public string Beside(string path, int step)
         {
             int i = IndexOf(path);
-            if (Directory.GetLastWriteTimeUtc(Dir) != stamp) // se han añadido, borrado o renombrado archivos
+            if (Directory.GetLastWriteTimeUtc(Reach(Dir)) != stamp) // se han añadido, borrado o renombrado archivos
             {
                 int old = i;
                 Read();
@@ -60,11 +89,12 @@ namespace Vistazo
         void Read()
         {
             var list = new List<FileInfo>();
-            stamp = Directory.GetLastWriteTimeUtc(Dir);
-            foreach (var f in new DirectoryInfo(Dir).EnumerateFiles())
+            var when = Directory.GetLastWriteTimeUtc(Reach(Dir));
+            foreach (var f in new DirectoryInfo(Reach(Dir)).EnumerateFiles())
                 if ((Has(Videos, f.Name) || Has(Photos, f.Name) || Has(Audios, f.Name)) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) list.Add(f);
             list.Sort(Compare);
-            files = list.ConvertAll(f => f.FullName);
+            files = list.ConvertAll(f => Path.Combine(Dir, f.Name)); // sin el prefijo de las rutas largas
+            stamp = when;
         }
 
         int Compare(FileInfo a, FileInfo b)

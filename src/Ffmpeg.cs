@@ -44,9 +44,12 @@ namespace Vistazo
     class FfmpegSound : ISoundSource
     {
         readonly string program, path;
+        readonly bool film;
         readonly System.Threading.Timer limit; // por si se queda colgado
         Process process;
         Stream pipe;
+        readonly long shift; // de los tiempos escritos en el archivo a los de Windows, que en algunos empieza a contar en otro sitio
+        long origin; // el primer tiempo escrito en el archivo: ffmpeg salta contando desde ahi
         long from, done; // donde empezo este proceso; muestras por canal ya leidas
         byte[] block;
 
@@ -54,12 +57,35 @@ namespace Vistazo
         public long Duration { get; private set; }
         public bool End { get; private set; }
 
-        public FfmpegSound(string program, string path)
+        /// <param name="film">Es la pista de un video: hay que rellenar los huecos y el comienzo, o el sonido se adelantaria a la imagen.</param>
+        /// <param name="picture">Cuando empieza la imagen segun Windows, para que coincidan; -1 si ya cuentan igual.</param>
+        public FfmpegSound(string program, string path, bool film, long picture)
         {
             this.program = program; this.path = path;
+            this.film = film;
             limit = new System.Threading.Timer(delegate { Kill(); });
-            try { Start(0); }
+            try
+            {
+                if (picture >= 0) shift = picture - PictureStart();
+                Start(0);
+            }
             catch { Dispose(); throw; }
+        }
+
+        /// <summary>Cuando empieza la imagen segun esta escrito en el archivo.</summary>
+        long PictureStart()
+        {
+            var info = new ProcessStartInfo(program, "-v quiet -nostdin -protocol_whitelist file -copyts -i \"" + path + "\" -map 0:v:0 -c copy -frames:v 1 -f framecrc -")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            using (var p = process = Process.Start(info))
+            {
+                limit.Change(10000, Timeout.Infinite);
+                string s = p.StandardOutput.ReadToEnd();
+                limit.Change(Timeout.Infinite, Timeout.Infinite);
+                process = null;
+                Match unit = Regex.Match(s, @"#tb 0: (\d+)/(\d+)"), row = Regex.Match(s, @"^0,\s*-?\d+,\s*(-?\d+),", RegexOptions.Multiline);
+                return unit.Success && row.Success ? (long)(double.Parse(row.Groups[1].Value) * double.Parse(unit.Groups[1].Value) / double.Parse(unit.Groups[2].Value) * 10000000) : 0;
+            }
         }
 
         void Start(long time)
@@ -67,9 +93,18 @@ namespace Vistazo
             Kill();
             from = time; done = 0; End = false;
             bool ask = Format == null;
-            var info = new ProcessStartInfo(program, "-hide_banner -nostdin -v " + (ask ? "info" : "quiet") + " -protocol_whitelist file "
-                + (time > 0 ? "-ss " + (time / 10000000.0).ToString("0.######", CultureInfo.InvariantCulture) + " " : "")
-                + "-i \"" + path + "\" -map 0:a:0 -c:a pcm_f32le -f wav pipe:1")
+            string before = "", after = "";
+            if (film)
+            {
+                // Que la primera muestra sea justo la de ese tiempo: si falta, silencio; si sobra, se quita.
+                time -= shift;
+                before = "-copyts ";
+                after = "-af asetpts=PTS-(" + Seconds(time) + ")/TB,aresample=async=1:first_pts=0 ";
+                time = ask ? 0 : time - origin;
+            }
+            if (time > 0) before += "-ss " + Seconds(time) + " ";
+            var info = new ProcessStartInfo(program, "-hide_banner -nostdin -v " + (ask ? "info" : "quiet") + " -protocol_whitelist file " + before
+                + "-i \"" + path + "\" -map 0:a:0 " + after + "-c:a pcm_f32le -f wav pipe:1")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = ask };
             var p = Process.Start(info);
             process = p;
@@ -79,7 +114,8 @@ namespace Vistazo
             {
                 p.ErrorDataReceived += (s, e) =>
                 {
-                    var m = e.Data == null ? null : Regex.Match(e.Data, @"^\s*Duration: (\d+):(\d\d):(\d\d\.\d+)");
+                    var m = e.Data == null ? null : Regex.Match(e.Data, @"^\s*Duration: (\d+):(\d\d):(\d\d\.\d+)(, start: (-?\d+\.\d+))?");
+                    if (m != null && m.Groups[5].Success) origin = (long)(double.Parse(m.Groups[5].Value, CultureInfo.InvariantCulture) * 10000000);
                     if (m != null && m.Success)
                         Duration = (long)((int.Parse(m.Groups[1].Value) * 3600 + int.Parse(m.Groups[2].Value) * 60 + double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture)) * 10000000);
                     if (e.Data == null || m.Success || e.Data.StartsWith("Output")) told.Set();
@@ -89,6 +125,8 @@ namespace Vistazo
             ReadHeader();
             if (ask) told.WaitOne(1000);
         }
+
+        static string Seconds(long time) { return (time / 10000000.0).ToString("0.######", CultureInfo.InvariantCulture); }
 
         /// <summary>Cabecera de un WAV: solo interesan los canales, las muestras por segundo y donde empieza el sonido.</summary>
         void ReadHeader()

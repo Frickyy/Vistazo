@@ -135,7 +135,7 @@ namespace Vistazo
                     index.On(gpu)(gpu, out slice);
                     describe.On(texture)(texture, out d);
                 }
-                else d = new TextureDesc { Width = (uint)(f.Coded.Width + 1 & ~1), Height = (uint)(f.Coded.Height + 1 & ~1), Format = 103 }; // NV12 en memoria normal
+                else d = new TextureDesc { Width = (uint)(f.Coded.Width + 1 & ~1), Height = (uint)(f.Coded.Height + 1 & ~1), Format = f.Deep ? 104u : 103u }; // P010 o NV12 en memoria normal
 
                 if (processor == IntPtr.Zero || f != format || d.Width != shape.Width || d.Height != shape.Height || d.Format != shape.Format) Prepare(d, f);
                 if (reuse != null && reuse.Version != version) { reuse.Free(); reuse = null; }
