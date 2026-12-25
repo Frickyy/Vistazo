@@ -29,6 +29,18 @@ namespace Vistazo
             return path.StartsWith(@"\\") ? @"\\?\UNC" + path.Substring(1) : @"\\?\" + path;
         }
 
+        /// <summary>Otro programa lo esta escribiendo: un clip que se guarda, o una descarga.</summary>
+        public static bool BeingWritten(string path)
+        {
+            if (CanRead(path, FileShare.Read | FileShare.Delete)) return false;
+            return CanRead(path, FileShare.ReadWrite | FileShare.Delete); // si tampoco asi, no es que lo escriban: no hay permiso o no esta
+        }
+        static bool CanRead(string path, FileShare share)
+        {
+            try { using (new FileStream(Reach(path), FileMode.Open, FileAccess.Read, share)) return true; }
+            catch (Exception) { return false; }
+        }
+
         public readonly string Dir;
         readonly string column;
         readonly int sign = 1;
@@ -47,6 +59,16 @@ namespace Vistazo
 
         public int Count { get { return files.Count; } }
         public int IndexOf(string path) { return files.FindIndex(f => f.Equals(path, StringComparison.OrdinalIgnoreCase)); }
+
+        /// <summary>Vuelve a leer la carpeta si ha cambiado, por ejemplo porque hay un clip nuevo. Si el archivo que falta
+        /// es el que se esta viendo no toca nada: Beside necesita saber que lugar ocupaba.</summary>
+        public void Refresh(string path)
+        {
+            if (Directory.GetLastWriteTimeUtc(Reach(Dir)) == stamp) return;
+            var old = files; var when = stamp;
+            Read();
+            if (IndexOf(path) < 0) { files = old; stamp = when; }
+        }
 
         /// <summary>El archivo que esta a tantos pasos de otro, o null si no hay mas por ese lado.</summary>
         public string Beside(string path, int step)
@@ -67,11 +89,12 @@ namespace Vistazo
         void Read()
         {
             var list = new List<FileInfo>();
-            stamp = Directory.GetLastWriteTimeUtc(Reach(Dir));
+            var when = Directory.GetLastWriteTimeUtc(Reach(Dir));
             foreach (var f in new DirectoryInfo(Reach(Dir)).EnumerateFiles())
                 if ((Has(Videos, f.Name) || Has(Photos, f.Name) || Has(Audios, f.Name)) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0) list.Add(f);
             list.Sort(Compare);
             files = list.ConvertAll(f => Path.Combine(Dir, f.Name)); // sin el prefijo de las rutas largas
+            stamp = when;
         }
 
         int Compare(FileInfo a, FileInfo b)

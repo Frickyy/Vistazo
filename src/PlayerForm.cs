@@ -105,6 +105,7 @@ namespace Vistazo
         Settings before;         // como estaba todo al abrir
         readonly ToolTip tips = new ToolTip();
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
+        readonly System.Windows.Forms.Timer unfinished = new System.Windows.Forms.Timer { Interval = 300 }; // esperando a que terminen de guardar el archivo
 
         Engine engine;
         readonly Zoom zoom = new Zoom();
@@ -193,6 +194,10 @@ namespace Vistazo
                 if (files != null && files.Length > 0) { Activate(); OpenFile(files[0]); }
             };
             timer.Tick += delegate { Tick(); };
+            unfinished.Tick += delegate { if (!Folder.BeingWritten(current)) OpenFile(current); };
+            // Pudo aparecer un clip nuevo. Los botones apagados no reciben el raton: le llega a la barra.
+            Activated += delegate { LookAround(); };
+            bar.MouseEnter += delegate { LookAround(); };
             volume.Value = settings.Volume;
             muted = settings.Muted;
             ApplyVolume();
@@ -251,7 +256,7 @@ namespace Vistazo
         {
             wanted = null;
             if (before != null) Now().Save(before);
-            timer.Dispose();
+            timer.Dispose(); unfinished.Dispose();
             KeepAwake(0);
             HideCursor(false);
             CloseEngine();
@@ -313,6 +318,7 @@ namespace Vistazo
         void OpenFile(string path)
         {
             loaded = false;
+            unfinished.Stop();
             wanted = unheard = null;
             panning = false;
             if (engine != null) engine.Pause(); // que no siga sonando mientras carga lo siguiente
@@ -364,7 +370,8 @@ namespace Vistazo
             CloseEngine(); // si ha fallado la grafica hay que empezar de cero
             seek.Enabled = play.Enabled = false;
             unheard = null;
-            string why = Why(hr, codec, photo);
+            unfinished.Enabled = current != null && Folder.BeingWritten(current);
+            string why = unfinished.Enabled ? "Este archivo todavía se está guardando.\nSe abrirá solo cuando termine." : Why(hr, codec, photo);
             hint.Text = why + "\n\nHaz clic para abrir otro";
             time.Text = "0:00 / 0:00";
             Switch(hint, photo);
@@ -463,6 +470,14 @@ namespace Vistazo
                 try { f = new Folder(dir); } catch (Exception) { return; } // sin permiso para ver la carpeta: solo este archivo
                 ui.Post(delegate { if (dir == Path.GetDirectoryName(current)) { folder = f; ShowName(); } }, null);
             });
+        }
+
+        /// <summary>Mira si hay archivos nuevos al lado, para que los botones y el titulo digan la verdad.</summary>
+        void LookAround()
+        {
+            if (folder == null) return;
+            try { folder.Refresh(current); } catch (Exception) { return; } // carpeta borrada o disco desconectado
+            ShowName();
         }
 
         void Go(int step)
