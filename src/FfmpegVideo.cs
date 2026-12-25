@@ -38,7 +38,9 @@ namespace Vistazo
         [DllImport("kernel32.dll")] static extern bool ReadFile(SafePipeHandle pipe, IntPtr to, int size, out int read, IntPtr overlapped);
 
         readonly string program, path;
-        readonly System.Threading.Timer limit; // por si se queda colgado
+        readonly System.Threading.Timer watch; // corta a ffmpeg si se queda colgado o si ya no hace falta
+        readonly Func<bool> stop;
+        int since;                             // desde cuando se lo espera
         readonly long shift;                   // de los tiempos escritos en el archivo a los de Windows, que es quien lleva el sonido
         long origin;                           // el primer tiempo escrito en el archivo: ffmpeg salta contando desde ahi
         IntPtr sample, buffer;                 // siempre el mismo: el motor lo copia a la grafica antes de pedir otro
@@ -53,23 +55,27 @@ namespace Vistazo
         public string Codec { get; private set; }
 
         /// <summary>Lo abre con ffmpeg o, si no esta o tampoco puede, vuelve a lanzar el fallo de Windows.</summary>
-        public static FfmpegVideo Open(string path, NoDecoder failure)
+        /// <param name="deep">Con false, los videos de 10 bits se pasan a 8: hay graficas que no los admiten.</param>
+        /// <param name="stop">Si ya no hace falta. Se pregunta desde otro hilo.</param>
+        public static FfmpegVideo Open(string path, NoDecoder failure, bool deep, Func<bool> stop)
         {
             string ffmpeg = Ffmpeg.Find();
             if (ffmpeg == null) throw failure;
-            try { return new FfmpegVideo(ffmpeg, path, failure.Codec); }
+            try { return new FfmpegVideo(ffmpeg, path, failure.Codec, deep, stop); }
             catch (Exception) { throw failure; }
         }
 
-        FfmpegVideo(string program, string path, string codec)
+        FfmpegVideo(string program, string path, string codec, bool deep, Func<bool> stop)
         {
-            this.program = program; this.path = path;
+            this.program = program; this.path = path; this.stop = stop;
             Codec = codec;
-            limit = new System.Threading.Timer(delegate { Kill(); });
+            watch = new System.Threading.Timer(delegate { if (stop() || unchecked(Environment.TickCount - since) > 10000) Kill(); });
             try
             {
-                long sound = ReadInfo(), unused;
-                if (sound != long.MinValue && !Mp4.Shift(path, true, out unused)) shift = WindowsSound(sound) - sound; // en MP4 ya cuentan igual
+                long sound = ReadInfo(deep), heard, unused;
+                if (Duration <= 0) Duration = Measure();
+                // En MP4 los dos cuentan igual. Si el sonido no lo lleva Windows, se cuenta desde cero: la television empieza en cualquier hora.
+                if (!Mp4.Shift(path, true, out unused)) shift = sound != long.MinValue && WindowsSound(out heard) ? heard - sound : -origin;
                 CreateSample();
                 Start(long.MinValue);
                 if (!Fill())
@@ -86,17 +92,17 @@ namespace Vistazo
 
         // ---- Que dice ffmpeg del archivo ----
         /// <summary>Lee el formato y devuelve cuando empieza el sonido, o el minimo si no hay.</summary>
-        long ReadInfo()
+        long ReadInfo(bool deep)
         {
             var info = new ProcessStartInfo(program, "-hide_banner -nostdin -nostats -v info -protocol_whitelist file -copyts -i \"" + path + "\" -map 0:a:0? -vn -sn -dn -c copy -frames:a 1 -f framecrc -")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             string s, packet;
             using (var p = process = Process.Start(info))
             {
-                limit.Change(10000, Timeout.Infinite);
+                Watch(true);
                 s = p.StandardError.ReadToEnd();
                 packet = p.StandardOutput.ReadToEnd(); // son unas pocas lineas: no puede llenar la tuberia mientras se lee la otra
-                limit.Change(Timeout.Infinite, Timeout.Infinite);
+                Watch(false);
                 process = null;
             }
 
@@ -112,12 +118,12 @@ namespace Vistazo
             string color = m.Groups[1].Value, rest = m.Groups[4].Value;
             Match pixel = Regex.Match(rest, @"SAR (\d+):(\d+)"), fps = Regex.Match(rest, @"([\d.]+) fps"), turn = Regex.Match(m.Groups[5].Value, @"rotation of (-?\d+(\.\d+)?) degrees");
             double wide = pixel.Success && Number(pixel.Groups[1]) > 0 && Number(pixel.Groups[2]) > 0 ? Number(pixel.Groups[1]) / Number(pixel.Groups[2]) : 1;
-            var f = new Format { Coded = new Size(w + 1 & ~1, h + 1 & ~1), Deep = Regex.IsMatch(color, @"\byuv420p10"), Turn = turn.Success ? ((int)Math.Round(-Number(turn.Groups[1]) / 90) % 4 + 4) % 4 : 0 };
+            var f = new Format { Coded = new Size(w + 1 & ~1, h + 1 & ~1), Deep = deep && Regex.IsMatch(color, @"\byuv420p10"), Turn = turn.Success ? ((int)Math.Round(-Number(turn.Groups[1]) / 90) % 4 + 4) % 4 : 0 };
             f.Picture = new Rectangle(Point.Empty, f.Coded);
             var shown = new Size(Math.Max(1, (int)Math.Round(w * wide)), h);
             f.Display = f.Turn % 2 == 0 ? shown : new Size(shown.Height, shown.Width);
             f.FrameTime = fps.Success && Number(fps.Groups[1]) > 0 ? (long)(10000000 / Number(fps.Groups[1])) : 333333;
-            f.Field = color.Contains("top first") || color.Contains("top coded first") ? 1 : color.Contains("bottom") ? 2 : 0;
+            f.Field = Regex.IsMatch(color, "top first|bottom coded first") ? 1 : Regex.IsMatch(color, "bottom first|top coded first") ? 2 : 0; // "coded": se muestran al reves
             // Lo mismo que con Windows: si no lo dice, BT.709 en alta definicion y BT.601 en el resto.
             string matrix = Regex.Match(color, @"[(,] ?(bt709|bt470bg|smpte170m|smpte240m|fcc|bt2020)").Groups[1].Value;
             bool hd = matrix == "" ? h >= 720 || w >= 1280 : matrix != "bt470bg" && matrix != "smpte170m" && matrix != "fcc";
@@ -135,21 +141,49 @@ namespace Vistazo
         static double Number(Group g) { return double.Parse(g.Value, CultureInfo.InvariantCulture); }
         static long Time(Group count, Group unit, Group per) { return (long)Math.Round(Number(count) * Number(unit) / Number(per) * 10000000); }
 
-        /// <summary>Cuando empieza el sonido segun Windows; si no lo puede leer, lo mismo que dice el archivo.</summary>
-        long WindowsSound(long otherwise)
+        /// <summary>Lo que dura la imagen, para los archivos que no lo dicen, como los que graba un navegador: se recorren sin decodificar.</summary>
+        long Measure()
         {
+            var info = new ProcessStartInfo(program, "-nostdin -v quiet -protocol_whitelist file -copyts -i \"" + path + "\" -map 0:V:0 -c copy -f framecrc -")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            long last = origin;
+            using (var p = process = Process.Start(info))
+            {
+                Watch(true);
+                Match unit = null;
+                for (string s; (s = p.StandardOutput.ReadLine()) != null;)
+                {
+                    if (s.StartsWith("#tb 0:")) unit = Regex.Match(s, @"(\d+)/(\d+)");
+                    Match row = Regex.Match(s, @"^0,\s*-?\d+,\s*(-?\d+),");
+                    if (row.Success && unit != null) last = Math.Max(last, Time(row.Groups[1], unit.Groups[1], unit.Groups[2]));
+                }
+                Watch(false);
+                process = null;
+            }
+            return last - origin + Format.FrameTime / step;
+        }
+
+        /// <summary>Cuando empieza el sonido segun Windows. Devuelve false si no lo puede leer.</summary>
+        bool WindowsSound(out long time)
+        {
+            time = 0;
             try
             {
                 using (var r = new Reader(path, false, IntPtr.Zero))
                 {
-                    long time;
                     IntPtr first = r.Read(out time);
-                    if (first == IntPtr.Zero) return otherwise;
+                    if (first == IntPtr.Zero) return false;
                     Marshal.Release(first);
-                    return time;
+                    return true;
                 }
             }
-            catch (Exception) { return otherwise; }
+            catch (Exception) { return false; }
+        }
+
+        void Watch(bool on)
+        {
+            since = Environment.TickCount;
+            watch.Change(on ? 200 : Timeout.Infinite, on ? 200 : Timeout.Infinite);
         }
 
         // ---- Fotogramas ----
@@ -165,6 +199,7 @@ namespace Vistazo
         void Start(long time)
         {
             Close();
+            if (stop()) return;
             time = time == long.MinValue ? 0 : time - shift - origin;
             string name = "vistazo-" + Guid.NewGuid().ToString("N");
             pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None, 1 << 22, 0);
@@ -189,7 +224,7 @@ namespace Vistazo
             IntPtr to;
             uint max, length;
             Com.Check(new Slot<LockFn>(3).On(buffer)(buffer, out to, out max, out length));
-            limit.Change(10000, Timeout.Infinite);
+            Watch(true);
             try
             {
                 if (!pipe.IsConnected) pipe.WaitForConnection();
@@ -203,7 +238,7 @@ namespace Vistazo
             }
             finally
             {
-                limit.Change(Timeout.Infinite, Timeout.Infinite);
+                Watch(false);
                 new Slot<SelfFn>(4).On(buffer)(buffer);
             }
         }
@@ -237,7 +272,7 @@ namespace Vistazo
 
         public void Dispose()
         {
-            limit.Dispose();
+            watch.Dispose();
             Close();
             Com.Free(ref sample); Com.Free(ref buffer);
         }

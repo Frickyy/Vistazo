@@ -388,8 +388,16 @@ namespace Vistazo
             if (missing != null)
             {
                 if (reader != null) { reader.Dispose(); reader = null; }
-                reader = FfmpegVideo.Open(file, missing); // con ffmpeg, si esta
-                f = Read();
+                Func<bool> stop = delegate { lock (sync) return quit || opening; };
+                reader = FfmpegVideo.Open(file, missing, true, stop); // con ffmpeg, si esta
+                try { f = Read(); }
+                catch (COMException)
+                {
+                    if (!reader.Format.Deep) throw;
+                    reader.Dispose(); reader = null;
+                    reader = FfmpegVideo.Open(file, missing, false, stop);
+                    f = Read();
+                }
             }
             lock (sync)
             {
@@ -707,8 +715,7 @@ namespace Vistazo
             lock (sync) quit = true;
             Wake();
             sound.Join();
-            decoder.Join(3000);
-            drawer.Join(3000);
+            if (!decoder.Join(3000) | !drawer.Join(3000)) return; // sigue usando la grafica: soltarla cerraria el programa
             lock (sync) Clear();
             Sweep();
             canvas.Dispose();
