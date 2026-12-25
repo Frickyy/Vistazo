@@ -212,6 +212,8 @@ namespace Vistazo
                 area = Screen.FromPoint(Cursor.Position).WorkingArea;
                 int w = Math.Max(S(920), area.Width * 6 / 10);
                 var size = SizeFromClientSize(new Size(w, w * 9 / 16 + S(BarHeight)));
+                // Con la letra de Windows muy grande no entraria: el titulo quedaba por arriba de la pantalla, sin de donde agarrarla.
+                size = new Size(Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height));
                 r = new Rectangle(area.X + (area.Width - size.Width) / 2, area.Y + (area.Height - size.Height) / 2, size.Width, size.Height);
             }
             Bounds = r;
@@ -244,6 +246,13 @@ namespace Vistazo
             int on = 1;
             DwmSetWindowAttribute(Handle, 20, ref on, 4); // barra de titulo oscura
             base.OnHandleCreated(e);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // La PC se va a dormir. El reloj sigue contando mientras duerme: al despertar, el video saltaba todo ese tiempo.
+            if (m.Msg == 0x0218 && m.WParam.ToInt64() == 4 && loaded && !engine.Paused) { engine.Pause(); RefreshState(); }
+            base.WndProc(ref m);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
