@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Vistazo")]
 [assembly: System.Reflection.AssemblyProduct("Vistazo")]
-[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
 
 namespace Vistazo
 {
@@ -20,6 +20,7 @@ namespace Vistazo
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            L.Use(Settings.Load().Language); // antes de crear nada que tenga textos
             Application.Run(new PlayerForm(args.Length > 0 ? args[0] : null));
         }
     }
@@ -31,7 +32,7 @@ namespace Vistazo
         public bool Dragging { get; private set; }
         public event Action Released;
 
-        public SeekBar() { Cursor = Cursors.Hand; TabStop = false; AccessibleRole = AccessibleRole.Slider; AccessibleName = "Posición"; }
+        public SeekBar() { Cursor = Cursors.Hand; TabStop = false; AccessibleRole = AccessibleRole.Slider; AccessibleName = L.T("Posición", "Position"); }
 
         int Pad { get { return Theme.S(8); } }
         int Pixel(double v) { return (int)(v * (Width - 2 * Pad)); }
@@ -71,6 +72,29 @@ namespace Vistazo
         }
     }
 
+    class DarkRenderer : ToolStripProfessionalRenderer
+    {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Theme.Field); }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(e.Item.Selected && e.Item.Enabled ? Theme.FieldHot : Theme.Field))
+                e.Graphics.FillRectangle(b, new Rectangle(Point.Empty, e.Item.Size));
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var p = new Pen(Theme.FieldHot)) e.Graphics.DrawLine(p, 8, e.Item.Height / 2, e.Item.Width - 8, e.Item.Height / 2);
+        }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            var r = e.ImageRectangle;
+            float d = r.Height / 2f;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(Theme.Accent)) e.Graphics.FillEllipse(b, r.X + (r.Width - d) / 2, r.Y + (r.Height - d) / 2, d, d);
+        }
+    }
+
     class PlayerForm : Form
     {
         static readonly double[] Rates = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 4 };
@@ -83,27 +107,28 @@ namespace Vistazo
         readonly Label hint = new Label
         {
             ForeColor = Theme.Dim, BackColor = Color.Black, Font = Theme.Big, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
-            Cursor = Cursors.Hand, Text = "Arrastrá un video, una foto o un audio aquí, o hacé clic para abrir"
+            Cursor = Cursors.Hand
         };
         readonly SongView song = new SongView { Visible = false };
         /// <summary>Los botones de la ventana, que a pantalla completa salen al llevar el raton a su esquina.</summary>
         readonly Panel caption = new Panel { BackColor = Theme.Card, Visible = false };
-        readonly CaptionBtn minimize = new CaptionBtn("\uE921", Theme.FieldHot) { AccessibleName = "Minimizar" },
-            restore = new CaptionBtn("\uE923", Theme.FieldHot) { AccessibleName = "Salir de pantalla completa" },
-            close = new CaptionBtn("\uE8BB", Color.FromArgb(196, 43, 28)) { AccessibleName = "Cerrar" };
+        readonly CaptionBtn minimize = new CaptionBtn("\uE921", Theme.FieldHot),
+            restore = new CaptionBtn("\uE923", Theme.FieldHot),
+            close = new CaptionBtn("\uE8BB", Color.FromArgb(196, 43, 28));
         readonly SeekBar seek = new SeekBar { Enabled = false };
         readonly Label time = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleRight, Text = "0:00 / 0:00" };
-        readonly Btn play = new Btn(PlayIcon, true) { AccessibleName = "Reproducir o pausar", Enabled = false },
-            mute = new Btn(SoundIcon, true) { AccessibleName = "Silenciar" },
-            back = new Btn(BackIcon) { AccessibleName = "Archivo anterior", Enabled = false },
-            next = new Btn(NextIcon) { AccessibleName = "Archivo siguiente", Enabled = false },
-            full = new Btn(FullIcon) { AccessibleName = "Pantalla completa" }, open = new Btn("Abrir");
+        readonly Btn play = new Btn(PlayIcon, true) { Enabled = false },
+            mute = new Btn(SoundIcon, true),
+            back = new Btn(BackIcon) { Enabled = false },
+            next = new Btn(NextIcon) { Enabled = false },
+            full = new Btn(FullIcon), open = new Btn("");
         readonly Btn[] speeds = new Btn[Rates.Length];
-        readonly Slider volume = new Slider(Enumerable.Range(1, 100).ToArray()) { AccessibleName = "Volumen" };
+        readonly Slider volume = new Slider(Enumerable.Range(1, 100).ToArray());
         readonly Label level = new Label { ForeColor = Theme.Dim, TextAlign = ContentAlignment.MiddleLeft }; // el volumen en numero
         readonly Settings settings = Settings.Load();
         Settings before;         // como estaba todo al abrir
         readonly ToolTip tips = new ToolTip();
+        readonly ContextMenuStrip menu = new ContextMenuStrip { Renderer = new DarkRenderer(), Font = Theme.Normal };
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 100 };
         readonly System.Windows.Forms.Timer unfinished = new System.Windows.Forms.Timer { Interval = 300 }; // esperando a que terminen de guardar el archivo
 
@@ -147,21 +172,12 @@ namespace Vistazo
             for (int i = 0; i < Rates.Length; i++)
             {
                 int k = i;
-                speeds[i] = new Btn("x" + Rates[i].ToString(CultureInfo.InvariantCulture), true) { AccessibleName = "Velocidad x" + Rates[i], Selected = i == speed };
+                speeds[i] = new Btn("x" + Rates[i].ToString(CultureInfo.InvariantCulture), true) { Selected = i == speed };
                 speeds[i].Click += delegate { SetSpeed(k); };
-                tips.SetToolTip(speeds[i], "Velocidad (teclas - y +)");
                 bar.Controls.Add(speeds[i]);
             }
-            tips.SetToolTip(play, "Reproducir o pausar (Espacio). Fotograma a fotograma: coma y punto");
-            tips.SetToolTip(mute, "Silenciar (M)");
-            tips.SetToolTip(volume, "Volumen (flechas arriba y abajo)");
-            tips.SetToolTip(full, "Pantalla completa (F o doble clic)");
-            tips.SetToolTip(minimize, "Minimizar");
-            tips.SetToolTip(restore, "Salir de pantalla completa (Esc)");
-            tips.SetToolTip(close, "Cerrar");
-            tips.SetToolTip(open, "Abrir un video, una foto o un audio (Ctrl + O)");
-            tips.SetToolTip(back, "Archivo anterior de la carpeta (Re Pág)");
-            tips.SetToolTip(next, "Archivo siguiente de la carpeta (Av Pág)");
+            foreach (var c in new Control[] { hint, song, view, video, bar }) c.ContextMenuStrip = menu;
+            SetTexts();
 
             play.Click += delegate { TogglePlay(); };
             mute.Click += delegate { ToggleMute(); };
@@ -202,6 +218,54 @@ namespace Vistazo
             muted = settings.Muted;
             ApplyVolume();
             if (file != null) Shown += delegate { OpenFile(file); };
+        }
+
+        // ---- Idioma ----
+        void SetTexts()
+        {
+            if (current == null) hint.Text = L.T("Arrastrá un video, una foto o un audio aquí, o hacé clic para abrir", "Drop a video, a photo or an audio file here, or click to open one");
+            open.Text = L.T("Abrir", "Open");
+            Describe(play, L.T("Reproducir o pausar", "Play or pause"), L.T(" (Espacio). Fotograma a fotograma: coma y punto", " (Space). Frame by frame: comma and period"));
+            Describe(mute, L.T("Silenciar", "Mute"), " (M)");
+            Describe(volume, L.T("Volumen", "Volume"), L.T(" (flechas arriba y abajo)", " (up and down arrows)"));
+            Describe(full, L.T("Pantalla completa", "Full screen"), L.T(" (F o doble clic)", " (F or double-click)"));
+            Describe(minimize, L.T("Minimizar", "Minimize"), "");
+            Describe(restore, L.T("Salir de pantalla completa", "Exit full screen"), " (Esc)");
+            Describe(close, L.T("Cerrar", "Close"), "");
+            Describe(back, L.T("Archivo anterior", "Previous file"), L.T(" de la carpeta (Re Pág)", " in the folder (Page Up)"));
+            Describe(next, L.T("Archivo siguiente", "Next file"), L.T(" de la carpeta (Av Pág)", " in the folder (Page Down)"));
+            tips.SetToolTip(open, L.T("Abrir un video, una foto o un audio (Ctrl + O)", "Open a video, a photo or an audio file (Ctrl + O)"));
+            for (int i = 0; i < speeds.Length; i++)
+            {
+                speeds[i].AccessibleName = L.T("Velocidad x", "Speed x") + Rates[i];
+                tips.SetToolTip(speeds[i], L.T("Velocidad (teclas - y +)", "Speed (- and + keys)"));
+            }
+            menu.Items.Clear();
+            menu.Items.Add(L.T("Abrir…", "Open…"), null, delegate { Browse(); });
+            menu.Items.Add(L.T("Pantalla completa", "Full screen"), null, delegate { ToggleFullscreen(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Español", null, delegate { Speak("es"); }) { Checked = L.Code == "es" });
+            menu.Items.Add(new ToolStripMenuItem("English", null, delegate { Speak("en"); }) { Checked = L.Code == "en" });
+            foreach (ToolStripItem i in menu.Items) i.ForeColor = Theme.Text;
+        }
+
+        void Describe(Control c, string name, string more)
+        {
+            c.AccessibleName = name;
+            tips.SetToolTip(c, name + more);
+        }
+
+        void Speak(string language)
+        {
+            if (language == L.Code) return;
+            L.Use(language);
+            Settings.SaveLanguage(language);
+            BeginInvoke((Action)delegate // el menu todavia se esta cerrando
+            {
+                SetTexts();
+                if (current == null) return;
+                if (hint.Visible) OpenFile(current); else ShowName(); // el aviso de por que no se abrio esta en el otro idioma
+            });
         }
 
         // ---- Tamaño y lugar de la ventana ----
@@ -316,8 +380,8 @@ namespace Vistazo
             string videos = "*" + string.Join(";*", Folder.Videos), photos = "*" + string.Join(";*", Folder.Photos), audios = "*" + string.Join(";*", Folder.Audios);
             using (var d = new OpenFileDialog // Windows recuerda la ultima carpeta usada
             {
-                Title = "Abrir video, foto o audio",
-                Filter = "Videos, fotos y audio|" + videos + ";" + photos + ";" + audios + "|Videos|" + videos + "|Fotos|" + photos + "|Audio|" + audios + "|Todos los archivos|*.*"
+                Title = L.T("Abrir video, foto o audio", "Open a video, photo or audio file"),
+                Filter = L.T("Videos, fotos y audio|", "Videos, photos and audio|") + videos + ";" + photos + ";" + audios + "|Videos|" + videos + L.T("|Fotos|", "|Photos|") + photos + "|Audio|" + audios + L.T("|Todos los archivos|*.*", "|All files|*.*")
             })
             {
                 if (d.ShowDialog(this) == DialogResult.OK) OpenFile(d.FileName);
@@ -380,8 +444,8 @@ namespace Vistazo
             seek.Enabled = play.Enabled = false;
             unheard = null;
             unfinished.Enabled = current != null && Folder.BeingWritten(current);
-            string why = unfinished.Enabled ? "Este archivo todavía se está guardando.\nSe abrirá solo cuando termine." : Why(hr, codec, photo);
-            hint.Text = why + "\n\nHacé clic para abrir otro";
+            string why = unfinished.Enabled ? L.T("Este archivo todavía se está guardando.\nSe abrirá solo cuando termine.", "This file is still being saved.\nIt will open by itself when it is done.") : Why(hr, codec, photo);
+            hint.Text = why + L.T("\n\nHacé clic para abrir otro", "\n\nClick to open another one");
             time.Text = "0:00 / 0:00";
             Switch(hint, photo);
             ShowName();
@@ -390,23 +454,26 @@ namespace Vistazo
 
         string Why(int hr, string codec, bool photo)
         {
-            if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003)) return "No encuentro ese archivo";
-            if (hr == unchecked((int)0x800700CE)) return "La ruta de ese archivo es demasiado larga.\nMovelo a una carpeta con menos niveles.";
+            if (hr == unchecked((int)0x80070002) || hr == unchecked((int)0x80070003)) return L.T("No encuentro ese archivo", "File not found");
+            if (hr == unchecked((int)0x800700CE)) return L.T("La ruta de ese archivo es demasiado larga.\nMovelo a una carpeta con menos niveles.", "That file's path is too long.\nMove it to a folder with fewer levels.");
             try
             {
-                if (Directory.Exists(Folder.Reach(current))) return "Eso es una carpeta.\nAbrí uno de los archivos que tiene dentro.";
-                if (new FileInfo(Folder.Reach(current)).Length == 0) return "Ese archivo está vacío: ocupa 0 bytes.";
+                if (Directory.Exists(Folder.Reach(current))) return L.T("Eso es una carpeta.\nAbrí uno de los archivos que tiene dentro.", "That is a folder.\nOpen one of the files inside it.");
+                if (new FileInfo(Folder.Reach(current)).Length == 0) return L.T("Ese archivo está vacío: ocupa 0 bytes.", "That file is empty: it is 0 bytes.");
             }
             catch (Exception) { } // si no se puede ni mirar, ya lo dice el error
-            if (hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020)) return "Otro programa está usando ese archivo o no tenés permiso para leerlo";
-            if (photo) return "Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store.";
-            if (current != null && Folder.IsAudio(current)) return Ffmpeg.Find() != null ? "No se puede reproducir este audio. Puede que el archivo esté dañado."
-                : "Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg.";
-            if ((hr & 0x7FFF0000) == 0x087A0000) return "Falló la tarjeta gráfica o su controlador.\nVolvé a abrir el archivo; si se repite, actualizá el controlador.";
-            if (codec == null) return "Windows no conoce este tipo de video, o el archivo está dañado o incompleto.";
-            if (NoDecoder.Missing(hr) && Ffmpeg.Find() != null) return "Este video está en " + codec + ", y ni Windows ni ffmpeg pueden con él.\nPuede estar dañado, o el ffmpeg instalado ser anterior a la versión 6.1.";
-            return NoDecoder.Missing(hr) ? "Este video está en " + codec + " y a Windows le falta ese decodificador.\nSe resuelve instalando ffmpeg o la extensión de video de Microsoft Store."
-                : "Windows no puede decodificar este video (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.";
+            if (hr == unchecked((int)0x80070005) || hr == unchecked((int)0x80070020)) return L.T("Otro programa está usando ese archivo o no tenés permiso para leerlo", "Another program is using that file, or you are not allowed to read it");
+            if (photo) return L.T("Windows no puede abrir esta foto.\nPara WebP, AVIF y HEIC hace falta ffmpeg o una extensión de Microsoft Store.", "Windows cannot open this photo.\nWebP, AVIF and HEIC need ffmpeg or an extension from the Microsoft Store.");
+            if (current != null && Folder.IsAudio(current)) return Ffmpeg.Find() != null ? L.T("No se puede reproducir este audio. Puede que el archivo esté dañado.", "This audio cannot be played. The file may be damaged.")
+                : L.T("Windows no puede reproducir este audio.\nPara OGG, Opus, AIFF y otros formatos hace falta ffmpeg.", "Windows cannot play this audio.\nOGG, Opus, AIFF and other formats need ffmpeg.");
+            if ((hr & 0x7FFF0000) == 0x087A0000) return L.T("Falló la tarjeta gráfica o su controlador.\nVolvé a abrir el archivo; si se repite, actualizá el controlador.", "The graphics card or its driver failed.\nOpen the file again; if it keeps happening, update the driver.");
+            if (codec == null) return L.T("Windows no conoce este tipo de video, o el archivo está dañado o incompleto.", "Windows does not know this type of video, or the file is damaged or incomplete.");
+            if (NoDecoder.Missing(hr) && Ffmpeg.Find() != null) return L.T("Este video está en " + codec + ", y ni Windows ni ffmpeg pueden con él.\nPuede estar dañado, o el ffmpeg instalado ser anterior a la versión 6.1.",
+                "This video is in " + codec + ", and neither Windows nor ffmpeg can handle it.\nIt may be damaged, or the installed ffmpeg may be older than version 6.1.");
+            return NoDecoder.Missing(hr) ? L.T("Este video está en " + codec + " y a Windows le falta ese decodificador.\nSe resuelve instalando ffmpeg o la extensión de video de Microsoft Store.",
+                "This video is in " + codec + " and Windows does not have that decoder.\nInstalling ffmpeg or the video extension from the Microsoft Store fixes it.")
+                : L.T("Windows no puede decodificar este video (" + codec + ").\nPuede estar dañado o ser de una variante poco común, como la de 10 bits.",
+                "Windows cannot decode this video (" + codec + ").\nIt may be damaged or a less common variant, such as 10-bit.");
         }
 
         /// <summary>Deja a la vista solo el video, la foto, el audio o el aviso, con la barra que le toca.</summary>
@@ -521,7 +588,7 @@ namespace Vistazo
             wanted = current = null;
             folder = null;
             seek.Enabled = play.Enabled = back.Enabled = next.Enabled = false;
-            hint.Text = "No quedan más archivos en esta carpeta.\n\nHacé clic para abrir otro";
+            hint.Text = L.T("No quedan más archivos en esta carpeta.\n\nHacé clic para abrir otro", "No more files in this folder.\n\nClick to open another one");
             time.Text = "0:00 / 0:00";
             Switch(hint, false);
             Text = "Vistazo";
@@ -538,9 +605,9 @@ namespace Vistazo
         void ShowName()
         {
             int i = folder == null ? -1 : folder.IndexOf(current);
-            string place = i < 0 ? "" : i + 1 + " de " + folder.Count;
+            string place = i < 0 ? "" : i + 1 + L.T(" de ", " of ") + folder.Count;
             Text = Path.GetFileName(current) + (i < 0 ? "" : " (" + place + ")")
-                + (unheard == null ? "" : " - sin sonido: el audio " + unheard + (Ffmpeg.Find() == null ? " necesita ffmpeg" : " no se puede leer")) + " - Vistazo";
+                + (unheard == null ? "" : L.T(" - sin sonido: el audio ", " - no sound: the ") + unheard + (Ffmpeg.Find() == null ? L.T(" necesita ffmpeg", " audio needs ffmpeg") : L.T(" no se puede leer", " audio cannot be read"))) + " - Vistazo";
             back.Enabled = i > 0;
             next.Enabled = i >= 0 && i < folder.Count - 1;
             if (compact) time.Text = place;
@@ -662,7 +729,7 @@ namespace Vistazo
 
         void Tick()
         {
-            if (WindowState == FormWindowState.Minimized) return;
+            if (WindowState == FormWindowState.Minimized || menu.Visible) return; // con el menu abierto el raton no se esconde
             if (loaded && bar.Visible) ShowPosition();
             if (!fullscreen) return;
             MouseMoved();

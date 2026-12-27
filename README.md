@@ -1,5 +1,7 @@
 # Vistazo
 
+**Español** · [English](README.en.md)
+
 Reproductor de video y audio y visor de fotos liviano para Windows 10 y 11 de 64 bits. Los videos y el audio van a x0.25, x0.5, x0.75, x1, x1.25, x1.5, x2 o x4, y tanto pausar como cambiar de velocidad es inmediato.
 
 ## Instalar
@@ -11,6 +13,8 @@ Si preferís no instalarlo, bajá `Vistazo.zip` de la [última versión](https:/
 **¿Te sirve Vistazo?** Es gratis y sin publicidad. Si querés, podés apoyarlo en [Cafecito](https://cafecito.app/Fricky) o en [Ko-fi](https://ko-fi.com/Frickyy).
 
 ## Usar
+
+Si tu Windows está en español, arranca en español; si no, en inglés. Para cambiarlo, clic derecho en la ventana y elegí **Español** o **English**.
 
 Con las flechas de la barra pasás al video, la foto o el audio de al lado en la misma carpeta. Si tenés la carpeta abierta en el Explorador, sigue ese orden; si no, va por nombre.
 

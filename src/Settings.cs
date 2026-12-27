@@ -14,6 +14,7 @@ namespace Vistazo
         public bool Muted;
         public Rectangle Window; // la ventana sin maximizar; vacia si no se sabe
         public bool Maximized, Fullscreen;
+        public string Language = ""; // "" = el de Windows; si no, es | en
 
         static string FilePath { get { return Path.Combine(Application.StartupPath, "vistazo.ini"); } }
 
@@ -25,6 +26,7 @@ namespace Vistazo
                 foreach (string line in File.ReadAllLines(FilePath))
                 {
                     string[] p = line.Split(new[] { '=' }, 2);
+                    if (p.Length == 2 && p[0].Trim() == "idioma") { s.Language = p[1].Trim(); continue; }
                     int[] v;
                     try { v = p.Length < 2 ? new int[0] : p[1].Split(',').Select(int.Parse).ToArray(); }
                     catch (Exception) { continue; } // no son numeros, o no caben
@@ -51,11 +53,24 @@ namespace Vistazo
             if (!sound && !window) return;
             if (sound) { now.Volume = Volume; now.Muted = Muted; }
             if (window) { now.Window = Window; now.Maximized = Maximized; now.Fullscreen = Fullscreen; }
-            var lines = new List<string> { "volumen=" + now.Volume, "silenciado=" + (now.Muted ? 1 : 0) };
-            var w = now.Window;
+            now.Write();
+        }
+
+        public static void SaveLanguage(string language)
+        {
+            var now = Load();
+            now.Language = language;
+            now.Write();
+        }
+
+        void Write()
+        {
+            var lines = new List<string> { "volumen=" + Volume, "silenciado=" + (Muted ? 1 : 0) };
+            var w = Window;
             if (!w.IsEmpty) lines.Add("ventana=" + w.X + "," + w.Y + "," + w.Width + "," + w.Height);
-            lines.Add("maximizada=" + (now.Maximized ? 1 : 0));
-            lines.Add("completa=" + (now.Fullscreen ? 1 : 0));
+            lines.Add("maximizada=" + (Maximized ? 1 : 0));
+            lines.Add("completa=" + (Fullscreen ? 1 : 0));
+            if (Language != "") lines.Add("idioma=" + Language);
             try { File.WriteAllLines(FilePath, lines); }
             catch (IOException) { } // carpeta de solo lectura: se usa igual, pero no se recuerda
             catch (UnauthorizedAccessException) { }

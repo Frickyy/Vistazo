@@ -193,7 +193,7 @@ namespace Vistazo
                 if (new Slot<GetGuidFn>(10).On(t)(t, ref key, out v) < 0) return null;
                 string start = v.ToString().Substring(0, 8), letters = Encoding.ASCII.GetString(v.ToByteArray(), 0, 4), name; // casi todos son cuatro letras
                 if (Codecs.TryGetValue(start, out name) || Codecs.TryGetValue(letters.ToUpperInvariant(), out name)) return name;
-                return Regex.IsMatch(letters, "^[A-Za-z0-9]{4}$") ? letters : "desconocido";
+                return Regex.IsMatch(letters, "^[A-Za-z0-9]{4}$") ? letters : L.T("desconocido", "an unknown format");
             }
             finally { Com.Free(ref t); }
         }
