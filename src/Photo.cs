@@ -27,14 +27,24 @@ namespace Vistazo
             catch (Exception)
             {
                 // Windows necesita extensiones para estos formatos. Si esta ffmpeg, los convierte el.
-                string ext = Path.GetExtension(path).ToLowerInvariant(), ffmpeg = Ffmpeg.Find();
-                if (ffmpeg == null || !File.Exists(Folder.Reach(path)) || Array.IndexOf(new[] { ".webp", ".avif", ".heic", ".heif", ".jxl" }, ext) < 0) throw;
+                string ffmpeg = Ffmpeg.Find();
+                if (ffmpeg == null || !File.Exists(Folder.Reach(path)) || !Modern(path)) throw;
                 Image image = LoadFfmpeg(ffmpeg, path, box);
                 if (image == null) throw;
                 full = image.Size;
                 more = full.Width >= box.Width || full.Height >= box.Height;
                 return image;
             }
+        }
+
+        /// <summary>WebP, AVIF, HEIC o JPEG XL. Se mira el contenido y no el nombre: muchas webs guardan un WebP como .jpg.</summary>
+        static bool Modern(string path)
+        {
+            var b = new byte[12];
+            using (var f = new FileStream(Folder.Reach(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                if (f.Read(b, 0, 12) < 12) return false;
+            string s = System.Text.Encoding.ASCII.GetString(b);
+            return s.StartsWith("RIFF") && s.EndsWith("WEBP") || s.Substring(4, 4) == "ftyp" || s.Substring(4, 4) == "JXL " || b[0] == 0xFF && b[1] == 0x0A;
         }
 
         static Image LoadFfmpeg(string ffmpeg, string path, Size box)
