@@ -110,7 +110,10 @@ namespace Vistazo
             Nv12 = new Guid("3231564e-0000-0010-8000-00aa00389b71"), P010 = new Guid("30313050-0000-0010-8000-00aa00389b71"),
             Float = new Guid("00000003-0000-0010-8000-00aa00389b71");
 
-        readonly uint stream;
+        readonly bool video;
+        readonly string kinds;       // las pistas de un MP4, y cual de ellas toca
+        readonly int track;
+        uint stream;
         readonly Slot<ReadFn> read = new Slot<ReadFn>(9);
         readonly IntPtr variant = Marshal.AllocHGlobal(24);
         IntPtr reader;
@@ -124,9 +127,10 @@ namespace Vistazo
 
         public Reader(string path, bool video, IntPtr manager)
         {
-            stream = video ? FirstVideo : FirstAudio;
+            this.video = video;
             try
             {
+                Mp4.Find(path, video, out shift, out kinds, out track);
                 int hr = Open(path, video, manager, false);
                 // Hay codecs que no dan NV12 (MJPEG, AVI sin comprimir): se pide a Windows que lo convierta.
                 if (hr < 0 && video && hr != NoStream) { int second = Open(path, true, manager, true); if (second >= 0) hr = second; }
@@ -136,7 +140,6 @@ namespace Vistazo
                 Guid duration = new Guid("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
                 Clear();
                 if (new Slot<PropertyFn>(12).On(reader)(reader, Source, ref duration, variant) >= 0) Duration = Marshal.ReadInt64(variant, 8);
-                Mp4.Shift(path, video, out shift);
                 if (-shift >= Duration) shift = 0; // no tiene sentido: no quedaria nada
             }
             catch { Dispose(); throw; }
@@ -158,6 +161,7 @@ namespace Vistazo
                 }
                 int hr = Com.MFCreateSourceReaderFromByteStream(file, options, out reader);
                 if (hr < 0) return hr;
+                stream = Pick();
                 var select = new Slot<SelectFn>(4).On(reader);
                 select(reader, All, 0);
                 hr = select(reader, stream, 1);
@@ -176,6 +180,33 @@ namespace Vistazo
                 return hr;
             }
             finally { Com.Free(ref type); Com.Free(ref options); Com.Free(ref file); }
+        }
+
+        /// <summary>
+        /// En los MP4, Windows cuenta las pistas de atras para adelante: si hay varias, como en los clips de OBS, "la primera"
+        /// suele ser la ultima, que puede estar en silencio. Se busca la que toca comparando su lista con la del archivo.
+        /// </summary>
+        uint Pick()
+        {
+            uint usual = video ? FirstVideo : FirstAudio;
+            char kind = video ? 'v' : 'a';
+            if (track < 0 || kinds.IndexOf(kind) == kinds.LastIndexOf(kind)) return usual;
+            var found = new List<uint>();
+            string order = "", back = "";
+            foreach (char k in kinds) back = k + back;
+            for (uint i = 0; i < 100; i++)
+            {
+                IntPtr t;
+                int hr = new Slot<NativeTypeFn>(5).On(reader)(reader, i, 0, out t);
+                if (hr == NoStream) break;
+                if (hr < 0) continue;
+                Guid key = Major, v;
+                hr = new Slot<GetGuidFn>(10).On(t)(t, ref key, out v);
+                Com.Free(ref t);
+                if (hr < 0 || v != VideoType && v != AudioType) continue;
+                found.Add(i); order += v == VideoType ? "v" : "a";
+            }
+            return order == back ? found[found.Count - 1 - track] : order == kinds ? found[track] : usual;
         }
 
         static readonly Dictionary<string, string> Codecs = new Dictionary<string, string>
@@ -205,7 +236,7 @@ namespace Vistazo
             try
             {
                 var f = new Format();
-                if (stream == FirstAudio)
+                if (!video)
                 {
                     f.Channels = (int)GetInt(t, "37e48bf5-645e-4c5b-89de-ada9e29b696a", 2);
                     f.Hz = (int)GetInt(t, "5faeeae7-0290-4c31-9e8a-c534f68d9dba", 48000);

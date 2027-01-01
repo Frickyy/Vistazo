@@ -17,7 +17,16 @@ namespace Vistazo
         /// <returns>Si el archivo es de este tipo.</returns>
         public static bool Shift(string path, bool video, out long shift)
         {
-            shift = 0;
+            string kinds;
+            int track;
+            return Find(path, video, out shift, out kinds, out track);
+        }
+
+        /// <param name="kinds">Las pistas de imagen y de sonido, en orden: "vaaaa" es un video con cuatro de sonido.</param>
+        /// <param name="track">Cual de ellas toca: la primera de ese tipo, igual que con ffmpeg. -1 si no hay.</param>
+        public static bool Find(string path, bool video, out long shift, out string kinds, out int track)
+        {
+            shift = 0; kinds = ""; track = -1;
             try
             {
                 using (var f = new FileStream(Folder.Reach(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -27,8 +36,14 @@ namespace Vistazo
                         if (top.Type != "moov") continue;
                         long scale = 0;
                         foreach (var b in Boxes(f, top.From, top.To))
+                        {
                             if (b.Type == "mvhd") scale = Scale(f, b);
-                            else if (b.Type == "trak" && Track(f, b, video ? "vide" : "soun", scale, ref shift)) break; // Windows usa la primera
+                            if (b.Type != "trak") continue;
+                            long own;
+                            string kind = Track(f, b, scale, out own);
+                            if (track < 0 && kind == (video ? "v" : "a")) { track = kinds.Length; shift = own; }
+                            kinds += kind;
+                        }
                         return true;
                     }
             }
@@ -37,11 +52,13 @@ namespace Vistazo
             return false;
         }
 
-        static bool Track(Stream f, Box track, string kind, long scale, ref long shift)
+        /// <returns>"v" si es de imagen, "a" si es de sonido o nada si es otra cosa.</returns>
+        static string Track(Stream f, Box track, long scale, out long shift)
         {
             long own = 0;
-            bool match = false;
+            string kind = "";
             var list = new Box();
+            shift = 0;
             foreach (var b in Boxes(f, track.From, track.To))
             {
                 if (b.Type == "edts") foreach (var e in Boxes(f, b.From, b.To)) if (e.Type == "elst") list = e;
@@ -49,11 +66,10 @@ namespace Vistazo
                 foreach (var m in Boxes(f, b.From, b.To))
                 {
                     if (m.Type == "mdhd") own = Scale(f, m);
-                    if (m.Type == "hdlr") { f.Position = m.From + 8; match = Name(f) == kind; }
+                    if (m.Type == "hdlr") { f.Position = m.From + 8; string name = Name(f); kind = name == "vide" ? "v" : name == "soun" ? "a" : ""; }
                 }
             }
-            if (!match) return false;
-            if (list.Type == null || own <= 0 || scale <= 0) return true;
+            if (list.Type == null || own <= 0 || scale <= 0) return kind;
             f.Position = list.From;
             int size = f.ReadByte() == 1 ? 8 : 4;
             f.Position = list.From + 4;
@@ -69,7 +85,7 @@ namespace Vistazo
                 shift = (long)((gap ? empty : -from / (double)own) * 10000000);
                 break;
             }
-            return true;
+            return kind;
         }
 
         /// <summary>Unidades de tiempo por segundo.</summary>
